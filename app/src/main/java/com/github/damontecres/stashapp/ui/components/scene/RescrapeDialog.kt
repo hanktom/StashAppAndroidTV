@@ -115,7 +115,8 @@ private fun headlineFor(
                 stringResource(R.string.rescrape_none)
             }
         result.state == "ambiguous" -> stringResource(R.string.rescrape_ambiguous)
-        result.status == "OK" && result.candidates.size == 1 -> stringResource(R.string.rescrape_looks_ok)
+        // 已經是正確的那部（或推薦的就是目前這部）：不要寫「建議改成」
+        result.status == "OK" || recommended?.current == true -> stringResource(R.string.rescrape_looks_ok)
         recommended != null -> {
             val extra = listOfNotNull(recommended.date, recommended.studio).joinToString("・")
             val name = recommended.title.orEmpty()
