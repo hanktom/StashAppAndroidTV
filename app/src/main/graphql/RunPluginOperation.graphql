@@ -1,0 +1,3 @@
+mutation RunPluginOperation($plugin_id: ID!, $args: Map) {
+    runPluginOperation(plugin_id: $plugin_id, args: $args)
+}

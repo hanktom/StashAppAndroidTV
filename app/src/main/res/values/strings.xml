@@ -252,4 +252,20 @@
     <string name="mpv_gpu_next">MPV: Use gpu-next</string>
     <string name="mpv_settings">MPV Settings</string>
 
+    <string name="rescrape_action">重新辨識</string>
+    <string name="rescrape_title">重新辨識 %1$s</string>
+    <string name="rescrape_loading">正在查詢番號…</string>
+    <string name="rescrape_applying">正在寫入…</string>
+    <string name="rescrape_recommended">建議</string>
+    <string name="rescrape_current">目前</string>
+    <string name="rescrape_none">找不到候選</string>
+    <string name="rescrape_no_code">檔名沒有番號，請改名後再試</string>
+    <string name="rescrape_looks_ok">目前資料看起來正確，仍可改用其他候選</string>
+    <string name="rescrape_ambiguous">找到多部同番號的影片，請選擇正確的一部</string>
+    <string name="rescrape_suggest">建議改成：%1$s</string>
+    <string name="rescrape_pick">請選擇要套用的候選</string>
+    <string name="rescrape_done">已更新場景資料</string>
+    <string name="rescrape_failed">重新辨識失敗</string>
+    <string name="rescrape_cancel">取消</string>
+
 </resources>

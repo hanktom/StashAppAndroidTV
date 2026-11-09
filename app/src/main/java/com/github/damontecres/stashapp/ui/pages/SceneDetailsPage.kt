@@ -14,6 +14,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -87,6 +88,8 @@ import com.github.damontecres.stashapp.ui.components.ItemOnClicker
 import com.github.damontecres.stashapp.ui.components.LongClicker
 import com.github.damontecres.stashapp.ui.components.MarkerDurationDialog
 import com.github.damontecres.stashapp.ui.components.RowColumn
+import com.github.damontecres.stashapp.ui.components.scene.RescrapeDialog
+import com.github.damontecres.stashapp.ui.components.scene.RescrapeState
 import com.github.damontecres.stashapp.ui.components.scene.SceneDescriptionDialog
 import com.github.damontecres.stashapp.ui.components.scene.SceneDetailsFooter
 import com.github.damontecres.stashapp.ui.components.scene.SceneDetailsHeader
@@ -137,6 +140,7 @@ fun SceneDetailsPage(
     val oCount by viewModel.oCount.observeAsState(0)
     val studio by viewModel.studio.observeAsState(null)
     val suggestions by viewModel.suggestions.observeAsState(listOf())
+    val rescrapeState by viewModel.rescrapeState.observeAsState(RescrapeState.Idle)
     val context = LocalContext.current
 
     LaunchedEffect(Unit) {
@@ -206,6 +210,7 @@ fun SceneDetailsPage(
                 onRatingChange = {
                     viewModel.updateRating(it)
                 },
+                onRescrape = viewModel::startRescrape,
                 onSceneDelete = { deleteFiles, deleteGenerated ->
                     viewModel.deleteScene(deleteFiles, deleteGenerated) {
                         if (it) {
@@ -219,6 +224,11 @@ fun SceneDetailsPage(
                     }
                 },
                 modifier = modifier.animateContentSize(),
+            )
+            RescrapeDialog(
+                state = rescrapeState,
+                onSelect = viewModel::applyRescrape,
+                onDismiss = viewModel::cancelRescrape,
             )
         }
 
@@ -258,6 +268,7 @@ fun SceneDetails(
     addItem: (item: StashData) -> Unit,
     removeItem: (item: StashData) -> Unit,
     onSceneDelete: (deleteFiles: Boolean, deleteGenerated: Boolean) -> Unit,
+    onRescrape: () -> Unit,
     oCountAction: (action: suspend MutationEngine.(String) -> OCounter) -> Unit,
     onRatingChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
@@ -514,6 +525,14 @@ fun SceneDetails(
                                     },
                                 ) +
                                     buildList {
+                                        if (uiConfig.readOnlyModeDisabled) {
+                                            add(
+                                                DialogItem(
+                                                    context.getString(R.string.rescrape_action),
+                                                    Icons.Default.Refresh,
+                                                ) { onRescrape() },
+                                            )
+                                        }
                                         if (uiConfig.preferences.advancedPreferences.experimentalFeaturesEnabled) {
                                             add(
                                                 DialogItem(

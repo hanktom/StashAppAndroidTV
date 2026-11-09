@@ -19,6 +19,7 @@ import com.github.damontecres.stashapp.api.InstallPackagesMutation
 import com.github.damontecres.stashapp.api.MetadataGenerateMutation
 import com.github.damontecres.stashapp.api.MetadataIdentifyMutation
 import com.github.damontecres.stashapp.api.MetadataScanMutation
+import com.github.damontecres.stashapp.api.RunPluginOperationMutation
 import com.github.damontecres.stashapp.api.RunPluginTaskMutation
 import com.github.damontecres.stashapp.api.SaveFilterMutation
 import com.github.damontecres.stashapp.api.SceneAddOMutation
@@ -65,6 +66,11 @@ import com.github.damontecres.stashapp.api.type.StudioUpdateInput
 import com.github.damontecres.stashapp.api.type.TagCreateInput
 import com.github.damontecres.stashapp.api.type.TagUpdateInput
 import com.github.damontecres.stashapp.data.OCounter
+import com.github.damontecres.stashapp.util.plugin.RESCRAPE_PLUGIN_ID
+import com.github.damontecres.stashapp.util.plugin.RescrapeApplyResult
+import com.github.damontecres.stashapp.util.plugin.RescrapeCandidatesResult
+import com.github.damontecres.stashapp.util.plugin.parseRescrapeApply
+import com.github.damontecres.stashapp.util.plugin.parseRescrapeCandidates
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.atomic.AtomicInteger
@@ -217,6 +223,37 @@ class MutationEngine(
             )
         return executeMutation(mutation).data?.runPluginTask
     }
+
+    /**
+     * Runs a synchronous plugin operation (`runPluginOperation`) and returns the raw JSON tree
+     * (Map/List/String/Number/Boolean/null)
+     */
+    suspend fun runPluginOperation(
+        pluginId: String,
+        args: Map<String, Any?>,
+    ): Any? {
+        val mutation = RunPluginOperationMutation(plugin_id = pluginId, args = args)
+        return executeMutation(mutation).data?.runPluginOperation
+    }
+
+    suspend fun rescrapeCandidates(sceneId: String): RescrapeCandidatesResult =
+        parseRescrapeCandidates(
+            runPluginOperation(
+                RESCRAPE_PLUGIN_ID,
+                mapOf("mode" to "candidates", "scene_id" to sceneId),
+            ),
+        )
+
+    suspend fun rescrapeApply(
+        sceneId: String,
+        url: String,
+    ): RescrapeApplyResult =
+        parseRescrapeApply(
+            runPluginOperation(
+                RESCRAPE_PLUGIN_ID,
+                mapOf("mode" to "apply", "scene_id" to sceneId, "url" to url),
+            ),
+        )
 
     /**
      * Triggers the server's "Identify" task (batch scrape) for the given scenes using the given

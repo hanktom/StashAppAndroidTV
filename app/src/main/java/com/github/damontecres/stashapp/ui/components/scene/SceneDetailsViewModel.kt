@@ -1,5 +1,6 @@
 package com.github.damontecres.stashapp.ui.components.scene
 
+import android.util.Log
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -8,6 +9,7 @@ import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.apollographql.apollo.api.Query
+import com.github.damontecres.stashapp.R
 import com.github.damontecres.stashapp.StashApplication
 import com.github.damontecres.stashapp.api.fragment.FullSceneData
 import com.github.damontecres.stashapp.api.fragment.GalleryData
@@ -26,6 +28,7 @@ import com.github.damontecres.stashapp.ui.showAddMarker
 import com.github.damontecres.stashapp.ui.showAddPerf
 import com.github.damontecres.stashapp.ui.showAddTag
 import com.github.damontecres.stashapp.ui.showSetStudio
+import com.github.damontecres.stashapp.ui.showShort
 import com.github.damontecres.stashapp.util.LoggingCoroutineExceptionHandler
 import com.github.damontecres.stashapp.util.MutationEngine
 import com.github.damontecres.stashapp.util.QueryEngine
@@ -34,7 +37,10 @@ import com.github.damontecres.stashapp.util.StashServer
 import com.github.damontecres.stashapp.util.asMarkerData
 import com.github.damontecres.stashapp.util.createSceneSuggestionFilter
 import com.github.damontecres.stashapp.util.showSetRatingToast
+import com.github.damontecres.stashapp.util.plugin.RescrapeCandidatesResult
 import com.github.damontecres.stashapp.util.toLongMilliseconds
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 class SceneDetailsViewModel(
@@ -61,6 +67,9 @@ class SceneDetailsViewModel(
     val markers = MutableLiveData<List<MarkerData>>(listOf())
     val studio = MutableLiveData<StudioData?>(null)
     val suggestions = MutableLiveData<List<SlimSceneData>>()
+
+    val rescrapeState = MutableLiveData<RescrapeState>(RescrapeState.Idle)
+    private var rescrapeJob: Job? = null
 
     val rating100 = MutableLiveData(0)
     val oCount = MutableLiveData(0)
@@ -306,6 +315,68 @@ class SceneDetailsViewModel(
         }
     }
 
+    fun startRescrape() {
+        when (rescrapeState.value) {
+            RescrapeState.Loading, is RescrapeState.Applying -> return
+            else -> {}
+        }
+        rescrapeState.value = RescrapeState.Loading
+        rescrapeJob =
+            viewModelScope.launch {
+                try {
+                    val result = mutationEngine.rescrapeCandidates(sceneId)
+                    rescrapeState.value = RescrapeState.ShowCandidates(result)
+                } catch (ex: CancellationException) {
+                    throw ex
+                } catch (ex: Exception) {
+                    Log.w(TAG, "Error querying rescrape candidates for $sceneId", ex)
+                    rescrapeState.value = RescrapeState.Error(ex.message ?: ex.toString(), null)
+                }
+            }
+    }
+
+    fun applyRescrape(url: String) {
+        val current = rescrapeState.value
+        val previous =
+            when (current) {
+                is RescrapeState.ShowCandidates -> current.result
+                is RescrapeState.Error -> current.previous
+                else -> return
+            } ?: return
+        rescrapeState.value = RescrapeState.Applying(previous)
+        rescrapeJob =
+            viewModelScope.launch {
+                try {
+                    val result = mutationEngine.rescrapeApply(sceneId, url)
+                    if (result.ok) {
+                        rescrapeState.value = RescrapeState.Idle
+                        showShort(
+                            StashApplication.getApplication().getString(R.string.rescrape_done),
+                        )
+                        init()
+                    } else {
+                        rescrapeState.value =
+                            RescrapeState.Error(
+                                result.error
+                                    ?: StashApplication.getApplication().getString(R.string.rescrape_failed),
+                                previous,
+                            )
+                    }
+                } catch (ex: CancellationException) {
+                    throw ex
+                } catch (ex: Exception) {
+                    Log.w(TAG, "Error applying rescrape for $sceneId", ex)
+                    rescrapeState.value = RescrapeState.Error(ex.message ?: ex.toString(), previous)
+                }
+            }
+    }
+
+    fun cancelRescrape() {
+        rescrapeJob?.cancel()
+        rescrapeJob = null
+        rescrapeState.value = RescrapeState.Idle
+    }
+
     fun deleteScene(
         deleteFiles: Boolean,
         deleteGenerated: Boolean,
@@ -322,6 +393,7 @@ class SceneDetailsViewModel(
     }
 
     companion object {
+        private const val TAG = "SceneDetailsViewModel"
         val SERVER_KEY = object : CreationExtras.Key<StashServer> {}
         val SCENE_ID_KEY = object : CreationExtras.Key<String> {}
         val PAGE_SIZE_KEY = object : CreationExtras.Key<Int> {}
@@ -335,6 +407,26 @@ class SceneDetailsViewModel(
                 }
             }
     }
+}
+
+sealed class RescrapeState {
+    data object Idle : RescrapeState()
+
+    data object Loading : RescrapeState()
+
+    data class ShowCandidates(
+        val result: RescrapeCandidatesResult,
+    ) : RescrapeState()
+
+    data class Applying(
+        val result: RescrapeCandidatesResult,
+    ) : RescrapeState()
+
+    /** [previous] is kept so the candidate list can stay visible after a failed apply */
+    data class Error(
+        val message: String,
+        val previous: RescrapeCandidatesResult?,
+    ) : RescrapeState()
 }
 
 sealed class SceneLoadingState {
