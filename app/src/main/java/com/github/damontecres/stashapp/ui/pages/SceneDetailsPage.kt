@@ -33,6 +33,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.MutableCreationExtras
@@ -143,6 +144,8 @@ fun SceneDetailsPage(
     val studio by viewModel.studio.observeAsState(null)
     val suggestions by viewModel.suggestions.observeAsState(listOf())
     val rescrapeState by viewModel.rescrapeState.observeAsState(RescrapeState.Idle)
+    // Non-null while the manual 番號 input is shown; the value is the prefill
+    var manualCodeInput by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
 
     LaunchedEffect(Unit) {
@@ -212,7 +215,8 @@ fun SceneDetailsPage(
                 onRatingChange = {
                     viewModel.updateRating(it)
                 },
-                onRescrape = viewModel::startRescrape,
+                onRescrape = { viewModel.startRescrape() },
+                onManualCodeRescrape = { manualCodeInput = state.scene.code.orEmpty() },
                 onSceneDelete = { deleteFiles, deleteGenerated ->
                     viewModel.deleteScene(deleteFiles, deleteGenerated) {
                         if (it) {
@@ -231,7 +235,26 @@ fun SceneDetailsPage(
                 state = rescrapeState,
                 onSelect = viewModel::applyRescrape,
                 onDismiss = viewModel::cancelRescrape,
+                onManualCode = {
+                    val prefill = rescrapeState.manualCode ?: state.scene.code.orEmpty()
+                    // Close the rescrape dialog first so two dialogs are never stacked
+                    viewModel.cancelRescrape()
+                    manualCodeInput = prefill
+                },
             )
+            manualCodeInput?.let { prefill ->
+                InputTextDialog(
+                    onDismissRequest = { manualCodeInput = null },
+                    action =
+                        InputTextAction(
+                            title = context.getString(R.string.rescrape_manual_code_input),
+                            value = prefill,
+                            keyboardType = KeyboardType.Text,
+                            onSubmit = { input -> viewModel.startRescrape(input.trim().uppercase()) },
+                            isValid = { it.isNotBlank() },
+                        ),
+                )
+            }
         }
 
         null -> {}
@@ -249,8 +272,6 @@ data class DialogParams(
     val items: List<DialogItem>,
     /** Index into [items] that should hold focus when the dialog opens */
     val initialFocusIndex: Int = 0,
-    /** When non-null, hosts show a text input dialog instead of the [items] list */
-    val textInput: InputTextAction? = null,
 )
 
 @Composable
@@ -273,6 +294,7 @@ fun SceneDetails(
     removeItem: (item: StashData) -> Unit,
     onSceneDelete: (deleteFiles: Boolean, deleteGenerated: Boolean) -> Unit,
     onRescrape: () -> Unit,
+    onManualCodeRescrape: () -> Unit,
     oCountAction: (action: suspend MutationEngine.(String) -> OCounter) -> Unit,
     onRatingChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
@@ -536,6 +558,12 @@ fun SceneDetails(
                                                     Icons.Default.Refresh,
                                                 ) { onRescrape() },
                                             )
+                                            add(
+                                                DialogItem(
+                                                    context.getString(R.string.rescrape_manual_code_action),
+                                                    Icons.Default.Edit,
+                                                ) { onManualCodeRescrape() },
+                                            )
                                         }
                                         if (uiConfig.preferences.advancedPreferences.experimentalFeaturesEnabled) {
                                             add(
@@ -620,7 +648,7 @@ fun SceneDetails(
         }
     }
     showDialog?.let { params ->
-        params.textInput?.let { InputTextDialog(onDismissRequest = { showDialog = null }, action = it) } ?: DialogPopup(
+        DialogPopup(
             showDialog = true,
             title = params.title,
             dialogItems = params.items,

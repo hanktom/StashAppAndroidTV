@@ -47,7 +47,6 @@ import com.github.damontecres.stashapp.ui.compat.Button
 import com.github.damontecres.stashapp.ui.components.DialogItem
 import com.github.damontecres.stashapp.ui.components.DialogPopup
 import com.github.damontecres.stashapp.ui.components.EditTextBox
-import com.github.damontecres.stashapp.ui.components.filter.InputTextDialog
 import com.github.damontecres.stashapp.ui.components.server.ConfigurePin
 import com.github.damontecres.stashapp.ui.pages.DialogParams
 import com.github.damontecres.stashapp.util.AppUpgradeHandler
@@ -424,7 +423,7 @@ fun <T> ComposablePreference(
 
     AnimatedVisibility(dialogParams != null) {
         dialogParams?.let {
-            it.textInput?.let { InputTextDialog(onDismissRequest = { dialogParams = null }, action = it) } ?: DialogPopup(
+            DialogPopup(
                 showDialog = true,
                 title = it.title,
                 dialogItems = it.items,

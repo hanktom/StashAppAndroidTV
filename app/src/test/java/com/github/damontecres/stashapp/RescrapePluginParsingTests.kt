@@ -76,6 +76,21 @@ class RescrapePluginParsingTests {
     }
 
     @Test
+    fun manualCodeEchoPresent() {
+        val r =
+            parseRescrapeCandidates(
+                parse("""{"file_code": null, "manual_code": "ABP-430", "state": "none", "candidates": []}"""),
+            )
+        assertEquals("ABP-430", r.manualCode)
+    }
+
+    @Test
+    fun manualCodeEchoAbsent() {
+        assertNull(parseRescrapeCandidates(parse(candidatesJson)).manualCode)
+        assertNull(parseRescrapeCandidates(parse("""{"manual_code": "  ", "candidates": []}""")).manualCode)
+    }
+
+    @Test
     fun candidatesNoneAndNullCode() {
         val r =
             parseRescrapeCandidates(

@@ -16,6 +16,8 @@ data class RescrapeCandidate(
 
 data class RescrapeCandidatesResult(
     val fileCode: String?,
+    /** Echo of the hand-typed code; null when the plugin is too old to support it */
+    val manualCode: String?,
     val status: String?,
     val state: String?,
     val recommended: String?,
@@ -95,6 +97,7 @@ fun parseRescrapeCandidates(raw: Any?): RescrapeCandidatesResult {
             .orEmpty()
     return RescrapeCandidatesResult(
         fileCode = root["file_code"].asString(),
+        manualCode = root["manual_code"].asString(),
         status = root["status"].asString(),
         state = root["state"].asString(),
         recommended = root["recommended"].asString(),

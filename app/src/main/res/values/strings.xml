@@ -259,7 +259,7 @@
     <string name="rescrape_recommended">建議</string>
     <string name="rescrape_current">目前</string>
     <string name="rescrape_none">找不到候選</string>
-    <string name="rescrape_no_code">檔名沒有番號，請改名後再試</string>
+    <string name="rescrape_no_code">檔名沒有番號，可以手動輸入番號</string>
     <string name="rescrape_looks_ok">目前資料看起來正確，仍可改用其他候選</string>
     <string name="rescrape_ambiguous">找到多部同番號的影片，請選擇正確的一部</string>
     <string name="rescrape_suggest">建議改成：%1$s</string>
@@ -267,5 +267,10 @@
     <string name="rescrape_done">已更新場景資料</string>
     <string name="rescrape_failed">重新辨識失敗</string>
     <string name="rescrape_cancel">取消</string>
+    <string name="rescrape_manual_code_action">輸入番號辨識</string>
+    <string name="rescrape_manual_code_input">輸入番號（例如 ABP-430）</string>
+    <string name="rescrape_manual_code_button">輸入番號…</string>
+    <string name="rescrape_none_for_code">找不到番號 %1$s 的候選</string>
+    <string name="rescrape_manual_unsupported">伺服器的 rescrape 外掛尚未支援手動輸入番號，請先更新外掛</string>
 
 </resources>

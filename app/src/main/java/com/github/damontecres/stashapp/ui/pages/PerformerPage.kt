@@ -81,7 +81,6 @@ import com.github.damontecres.stashapp.ui.components.TabPage
 import com.github.damontecres.stashapp.ui.components.TabProvider
 import com.github.damontecres.stashapp.ui.components.TableRow
 import com.github.damontecres.stashapp.ui.components.createTabFunc
-import com.github.damontecres.stashapp.ui.components.filter.InputTextDialog
 import com.github.damontecres.stashapp.ui.components.scene.AddRemove
 import com.github.damontecres.stashapp.ui.components.tabFindFilter
 import com.github.damontecres.stashapp.ui.performerPreview
@@ -479,7 +478,7 @@ fun PerformerDetailsPage(
         showTitle = onUpdateTitle == null,
     )
     dialogParams?.let {
-        it.textInput?.let { InputTextDialog(onDismissRequest = { dialogParams = null }, action = it) } ?: DialogPopup(
+        DialogPopup(
             showDialog = true,
             title = it.title,
             dialogItems = it.items,

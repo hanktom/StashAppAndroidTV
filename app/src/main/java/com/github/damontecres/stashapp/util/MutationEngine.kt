@@ -236,22 +236,38 @@ class MutationEngine(
         return executeMutation(mutation).data?.runPluginOperation
     }
 
-    suspend fun rescrapeCandidates(sceneId: String): RescrapeCandidatesResult =
+    /**
+     * @param code optional hand-typed 番號; the plugin searches it instead of the file-name code
+     */
+    suspend fun rescrapeCandidates(
+        sceneId: String,
+        code: String? = null,
+    ): RescrapeCandidatesResult =
         parseRescrapeCandidates(
             runPluginOperation(
                 RESCRAPE_PLUGIN_ID,
-                mapOf("mode" to "candidates", "scene_id" to sceneId),
+                buildMap {
+                    put("mode", "candidates")
+                    put("scene_id", sceneId)
+                    if (!code.isNullOrBlank()) put("code", code)
+                },
             ),
         )
 
     suspend fun rescrapeApply(
         sceneId: String,
         url: String,
+        code: String? = null,
     ): RescrapeApplyResult =
         parseRescrapeApply(
             runPluginOperation(
                 RESCRAPE_PLUGIN_ID,
-                mapOf("mode" to "apply", "scene_id" to sceneId, "url" to url),
+                buildMap {
+                    put("mode", "apply")
+                    put("scene_id", sceneId)
+                    put("url", url)
+                    if (!code.isNullOrBlank()) put("code", code)
+                },
             ),
         )
 
@@ -273,23 +289,6 @@ class MutationEngine(
                 ),
             )
         return executeMutation(mutation).data!!.metadataIdentify
-    }
-
-    suspend fun setSceneCode(
-        sceneId: String,
-        code: String,
-    ): SceneUpdateMutation.SceneUpdate? {
-        Log.v(TAG, "setSceneCode sceneId=$sceneId, code=$code")
-        val mutation =
-            SceneUpdateMutation(
-                input =
-                    SceneUpdateInput(
-                        id = sceneId,
-                        code = Optional.present(code),
-                    ),
-            )
-        val result = executeMutation(mutation)
-        return result.data?.sceneUpdate
     }
 
     suspend fun setTagsOnScene(

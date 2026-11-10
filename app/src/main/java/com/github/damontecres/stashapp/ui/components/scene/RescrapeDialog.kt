@@ -41,6 +41,7 @@ fun RescrapeDialog(
     state: RescrapeState,
     onSelect: (url: String) -> Unit,
     onDismiss: () -> Unit,
+    onManualCode: () -> Unit,
 ) {
     when (state) {
         RescrapeState.Idle -> {}
@@ -51,16 +52,69 @@ fun RescrapeDialog(
         is RescrapeState.Applying -> RescrapeProgressDialog(R.string.rescrape_applying, null)
 
         is RescrapeState.ShowCandidates ->
-            RescrapeCandidatesDialog(state.result, null, onSelect, onDismiss)
+            RescrapeCandidatesDialog(state.result, null, onSelect, onDismiss, onManualCode)
 
         is RescrapeState.Error -> {
             LaunchedEffect(state) {
                 showShort(state.message)
-                // Nothing to keep showing; go back to Idle
-                if (state.previous == null) onDismiss()
             }
             if (state.previous != null) {
-                RescrapeCandidatesDialog(state.previous, state.message, onSelect, onDismiss)
+                RescrapeCandidatesDialog(state.previous, state.message, onSelect, onDismiss, onManualCode)
+            } else {
+                RescrapeErrorDialog(state, onDismiss, onManualCode)
+            }
+        }
+    }
+}
+
+/** Error without a previous result: nothing to pick from, but a different 番號 can be tried */
+@Composable
+private fun RescrapeErrorDialog(
+    state: RescrapeState.Error,
+    onDismiss: () -> Unit,
+    onManualCode: () -> Unit,
+) {
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        delay(100)
+        runCatching { focusRequester.requestFocus() }
+    }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier =
+                Modifier
+                    .width(720.dp)
+                    .background(
+                        MaterialTheme.colorScheme.surfaceColorAtElevation(3.dp),
+                        shape = RoundedCornerShape(16.dp),
+                    ).padding(24.dp),
+        ) {
+            Text(
+                text =
+                    state.manualCode?.let { stringResource(R.string.rescrape_title, it) }
+                        ?: stringResource(R.string.rescrape_action),
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+                text = state.message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = onManualCode,
+                    modifier = Modifier.focusRequester(focusRequester),
+                ) {
+                    Text(text = stringResource(R.string.rescrape_manual_code_button))
+                }
+                Button(onClick = onDismiss) {
+                    Text(text = stringResource(R.string.rescrape_cancel))
+                }
             }
         }
     }
@@ -109,7 +163,9 @@ private fun headlineFor(
         errorMessage != null -> errorMessage
         result.error != null && result.ok == false -> result.error
         result.state == "none" || result.candidates.isEmpty() ->
-            if (result.fileCode == null) {
+            if (result.manualCode != null) {
+                stringResource(R.string.rescrape_none_for_code, result.manualCode)
+            } else if (result.fileCode == null) {
                 stringResource(R.string.rescrape_no_code)
             } else {
                 stringResource(R.string.rescrape_none)
@@ -135,6 +191,7 @@ private fun RescrapeCandidatesDialog(
     errorMessage: String?,
     onSelect: (url: String) -> Unit,
     onDismiss: () -> Unit,
+    onManualCode: () -> Unit,
 ) {
     val candidates = result.candidates
     val initialIndex =
@@ -142,7 +199,7 @@ private fun RescrapeCandidatesDialog(
     val focusRequester = remember { FocusRequester() }
     val headline = headlineFor(result, errorMessage)
     val title =
-        result.fileCode?.let { stringResource(R.string.rescrape_title, it) }
+        (result.manualCode ?: result.fileCode)?.let { stringResource(R.string.rescrape_title, it) }
             ?: stringResource(R.string.rescrape_action)
 
     LaunchedEffect(Unit) {
@@ -175,11 +232,16 @@ private fun RescrapeCandidatesDialog(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             if (candidates.isEmpty()) {
-                Button(
-                    onClick = onDismiss,
-                    modifier = Modifier.focusRequester(focusRequester),
-                ) {
-                    Text(text = stringResource(R.string.rescrape_cancel))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = onManualCode,
+                        modifier = Modifier.focusRequester(focusRequester),
+                    ) {
+                        Text(text = stringResource(R.string.rescrape_manual_code_button))
+                    }
+                    Button(onClick = onDismiss) {
+                        Text(text = stringResource(R.string.rescrape_cancel))
+                    }
                 }
             } else {
                 LazyColumn(
@@ -198,6 +260,15 @@ private fun RescrapeCandidatesDialog(
                                 } else {
                                     Modifier
                                 },
+                        )
+                    }
+                    item(key = "manual-code") {
+                        ListItem(
+                            selected = false,
+                            onClick = onManualCode,
+                            headlineContent = {
+                                Text(text = stringResource(R.string.rescrape_manual_code_button))
+                            },
                         )
                     }
                 }

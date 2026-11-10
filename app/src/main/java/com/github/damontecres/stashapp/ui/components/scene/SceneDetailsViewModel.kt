@@ -71,6 +71,9 @@ class SceneDetailsViewModel(
     val rescrapeState = MutableLiveData<RescrapeState>(RescrapeState.Idle)
     private var rescrapeJob: Job? = null
 
+    /** Hand-typed 番號 of the current rescrape session, sent again when applying */
+    private var rescrapeManualCode: String? = null
+
     val rating100 = MutableLiveData(0)
     val oCount = MutableLiveData(0)
 
@@ -315,22 +318,34 @@ class SceneDetailsViewModel(
         }
     }
 
-    fun startRescrape() {
+    fun startRescrape(code: String? = null) {
         when (rescrapeState.value) {
             RescrapeState.Loading, is RescrapeState.Applying -> return
             else -> {}
         }
+        val manualCode = code?.takeIf { it.isNotBlank() }
+        rescrapeManualCode = manualCode
         rescrapeState.value = RescrapeState.Loading
         rescrapeJob =
             viewModelScope.launch {
                 try {
-                    val result = mutationEngine.rescrapeCandidates(sceneId)
-                    rescrapeState.value = RescrapeState.ShowCandidates(result)
+                    val result = mutationEngine.rescrapeCandidates(sceneId, manualCode)
+                    if (manualCode != null && result.manualCode == null) {
+                        // Old plugin ignored the unknown arg; its candidates are for the file-name code
+                        rescrapeState.value =
+                            RescrapeState.Error(
+                                StashApplication.getApplication().getString(R.string.rescrape_manual_unsupported),
+                                null,
+                                manualCode,
+                            )
+                    } else {
+                        rescrapeState.value = RescrapeState.ShowCandidates(result)
+                    }
                 } catch (ex: CancellationException) {
                     throw ex
                 } catch (ex: Exception) {
                     Log.w(TAG, "Error querying rescrape candidates for $sceneId", ex)
-                    rescrapeState.value = RescrapeState.Error(ex.message ?: ex.toString(), null)
+                    rescrapeState.value = RescrapeState.Error(ex.message ?: ex.toString(), null, manualCode)
                 }
             }
     }
@@ -347,8 +362,9 @@ class SceneDetailsViewModel(
         rescrapeJob =
             viewModelScope.launch {
                 try {
-                    val result = mutationEngine.rescrapeApply(sceneId, url)
+                    val result = mutationEngine.rescrapeApply(sceneId, url, rescrapeManualCode)
                     if (result.ok) {
+                        rescrapeManualCode = null
                         rescrapeState.value = RescrapeState.Idle
                         showShort(
                             StashApplication.getApplication().getString(R.string.rescrape_done),
@@ -374,6 +390,7 @@ class SceneDetailsViewModel(
     fun cancelRescrape() {
         rescrapeJob?.cancel()
         rescrapeJob = null
+        rescrapeManualCode = null
         rescrapeState.value = RescrapeState.Idle
     }
 
@@ -426,7 +443,19 @@ sealed class RescrapeState {
     data class Error(
         val message: String,
         val previous: RescrapeCandidatesResult?,
+        /** Hand-typed 番號 in use when there is no [previous] result to read it from */
+        val code: String? = null,
     ) : RescrapeState()
+
+    /** The hand-typed 番號 this state belongs to, if any */
+    val manualCode: String?
+        get() =
+            when (this) {
+                is ShowCandidates -> result.manualCode
+                is Applying -> result.manualCode
+                is Error -> previous?.manualCode ?: code
+                else -> null
+            }
 }
 
 sealed class SceneLoadingState {
