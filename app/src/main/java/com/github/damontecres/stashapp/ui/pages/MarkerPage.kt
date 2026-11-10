@@ -68,6 +68,7 @@ import com.github.damontecres.stashapp.ui.components.ItemsRow
 import com.github.damontecres.stashapp.ui.components.LongClicker
 import com.github.damontecres.stashapp.ui.components.TitleValueText
 import com.github.damontecres.stashapp.ui.components.UpdatedTimestamp
+import com.github.damontecres.stashapp.ui.components.filter.InputTextDialog
 import com.github.damontecres.stashapp.ui.tryRequestFocus
 import com.github.damontecres.stashapp.util.StashServer
 import com.github.damontecres.stashapp.util.isNotNullOrBlank
@@ -155,7 +156,7 @@ fun MarkerPage(
         )
     }
     showDialog?.let { params ->
-        DialogPopup(
+        params.textInput?.let { InputTextDialog(onDismissRequest = { showDialog = null }, action = it) } ?: DialogPopup(
             showDialog = true,
             title = params.title,
             dialogItems = params.items,

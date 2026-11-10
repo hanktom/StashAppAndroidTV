@@ -88,6 +88,8 @@ import com.github.damontecres.stashapp.ui.components.ItemOnClicker
 import com.github.damontecres.stashapp.ui.components.LongClicker
 import com.github.damontecres.stashapp.ui.components.MarkerDurationDialog
 import com.github.damontecres.stashapp.ui.components.RowColumn
+import com.github.damontecres.stashapp.ui.components.filter.InputTextAction
+import com.github.damontecres.stashapp.ui.components.filter.InputTextDialog
 import com.github.damontecres.stashapp.ui.components.scene.RescrapeDialog
 import com.github.damontecres.stashapp.ui.components.scene.RescrapeState
 import com.github.damontecres.stashapp.ui.components.scene.SceneDescriptionDialog
@@ -247,6 +249,8 @@ data class DialogParams(
     val items: List<DialogItem>,
     /** Index into [items] that should hold focus when the dialog opens */
     val initialFocusIndex: Int = 0,
+    /** When non-null, hosts show a text input dialog instead of the [items] list */
+    val textInput: InputTextAction? = null,
 )
 
 @Composable
@@ -616,7 +620,7 @@ fun SceneDetails(
         }
     }
     showDialog?.let { params ->
-        DialogPopup(
+        params.textInput?.let { InputTextDialog(onDismissRequest = { showDialog = null }, action = it) } ?: DialogPopup(
             showDialog = true,
             title = params.title,
             dialogItems = params.items,

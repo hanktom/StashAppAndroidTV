@@ -7,10 +7,12 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.ui.text.input.KeyboardType
 import com.apollographql.apollo.api.Optional
 import com.github.damontecres.stashapp.R
 import com.github.damontecres.stashapp.StashApplication
@@ -29,6 +31,7 @@ import com.github.damontecres.stashapp.navigation.FilterAndPosition
 import com.github.damontecres.stashapp.navigation.NavigationManager
 import com.github.damontecres.stashapp.playback.PlaybackMode
 import com.github.damontecres.stashapp.suppliers.FilterArgs
+import com.github.damontecres.stashapp.ui.components.filter.InputTextAction
 import com.github.damontecres.stashapp.ui.pages.DialogParams
 import com.github.damontecres.stashapp.ui.pages.MAX_PLAYLIST_SIZE
 import com.github.damontecres.stashapp.ui.showAddGroup
@@ -119,6 +122,7 @@ class DefaultLongClicker(
         val subsSourceItem = buildSubsSourceItem(item)
         val addTagItems = QUICK_ADD_TAGS.associateWith { buildAddTagItem(item, it) }
         val generateIdentifyItem = buildGenerateIdentifyItem(item)
+        val manualCodeItem = buildManualCodeScrapeItem(item, onLongClick)
         val removeRmGroupsItem = buildRemoveFromRmGroupsItem(item)
         val recentGroupItem =
             if (item is SlimSceneData &&
@@ -160,6 +164,7 @@ class DefaultLongClicker(
                 }
                 if (generateIdentifyItem != null && recentAction is RecentSceneAction.GenerateAndIdentify) {
                     add(generateIdentifyItem)
+                    manualCodeItem?.let { add(it) }
                 }
                 if (removeRmGroupsItem != null && recentAction is RecentSceneAction.RemoveFromRmGroups) {
                     add(removeRmGroupsItem)
@@ -293,6 +298,7 @@ class DefaultLongClicker(
                 }
                 if (generateIdentifyItem != null && recentAction !is RecentSceneAction.GenerateAndIdentify) {
                     add(generateIdentifyItem)
+                    manualCodeItem?.let { add(it) }
                 }
                 if (item is SlimSceneData && readOnlyModeDisabled()) {
                     add(
@@ -667,6 +673,66 @@ private fun buildGenerateIdentifyItem(item: Any): DialogItem? {
     if (item !is SlimSceneData || !readOnlyModeDisabled()) return null
     return DialogItem("產生預覽 + Scrape", Icons.Default.Refresh) {
         triggerGenerateAndIdentify(item)
+    }
+}
+
+/** 檔名無法解析番號時，讓使用者手動輸入番號寫入 scene 的 code，再觸發 Identify。 */
+private fun buildManualCodeScrapeItem(
+    item: Any,
+    onLongClick: (DialogParams) -> Unit,
+): DialogItem? {
+    if (item !is SlimSceneData || !readOnlyModeDisabled()) return null
+    return DialogItem("輸入番號 Scrape", Icons.Default.Edit) {
+        onLongClick(
+            DialogParams(
+                fromLongClick = true,
+                title = "輸入番號",
+                items = emptyList(),
+                textInput =
+                    InputTextAction(
+                        title = "輸入番號後 Scrape（例如 ABP-430）",
+                        value = item.code,
+                        keyboardType = KeyboardType.Text,
+                        onSubmit = { input -> triggerManualCodeScrape(item, input) },
+                        isValid = { it.isNotBlank() },
+                    ),
+            ),
+        )
+    }
+}
+
+/** 將番號寫入 scene 的 code 欄位，然後只觸發 Identify（不產生預覽、不呼叫 remux）。 */
+private fun triggerManualCodeScrape(
+    item: SlimSceneData,
+    rawCode: String,
+) {
+    val context = StashApplication.getApplication()
+    val code = rawCode.trim().uppercase()
+    if (code.isBlank()) {
+        Toast.makeText(context, "番號不可為空", Toast.LENGTH_SHORT).show()
+        return
+    }
+    CoroutineScope(Dispatchers.IO).launch(
+        StashCoroutineExceptionHandler(
+            Toast.makeText(context, "送出工作失敗", Toast.LENGTH_SHORT),
+        ),
+    ) {
+        val server = StashServer.requireCurrentServer()
+        val mutationEngine = MutationEngine(server)
+        val queryEngine = QueryEngine(server)
+        mutationEngine.setSceneCode(item.id, code)
+        val (sources, options) = queryEngine.getIdentifyDefaults()
+        if (sources.isEmpty()) {
+            withContext(Dispatchers.Main) {
+                val message = "已寫入番號 $code；Scrape 略過：伺服器未設定 identify 來源/stash-box"
+                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+            }
+            return@launch
+        }
+        mutationEngine.triggerIdentify(listOf(item.id), sources, options)
+        withContext(Dispatchers.Main) {
+            Toast.makeText(context, "已以 $code 送出 Scrape", Toast.LENGTH_SHORT).show()
+        }
     }
 }
 

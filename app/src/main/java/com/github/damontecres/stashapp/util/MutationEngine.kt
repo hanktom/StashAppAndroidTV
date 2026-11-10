@@ -275,6 +275,23 @@ class MutationEngine(
         return executeMutation(mutation).data!!.metadataIdentify
     }
 
+    suspend fun setSceneCode(
+        sceneId: String,
+        code: String,
+    ): SceneUpdateMutation.SceneUpdate? {
+        Log.v(TAG, "setSceneCode sceneId=$sceneId, code=$code")
+        val mutation =
+            SceneUpdateMutation(
+                input =
+                    SceneUpdateInput(
+                        id = sceneId,
+                        code = Optional.present(code),
+                    ),
+            )
+        val result = executeMutation(mutation)
+        return result.data?.sceneUpdate
+    }
+
     suspend fun setTagsOnScene(
         sceneId: String,
         tagIds: List<String>,

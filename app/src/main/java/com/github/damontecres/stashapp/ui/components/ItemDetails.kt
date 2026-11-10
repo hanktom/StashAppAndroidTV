@@ -45,6 +45,7 @@ import com.github.damontecres.stashapp.navigation.Destination
 import com.github.damontecres.stashapp.ui.ComposeUiConfig
 import com.github.damontecres.stashapp.ui.FontAwesome
 import com.github.damontecres.stashapp.ui.compat.Button
+import com.github.damontecres.stashapp.ui.components.filter.InputTextDialog
 import com.github.damontecres.stashapp.ui.components.scene.AddRemove
 import com.github.damontecres.stashapp.ui.pages.DialogParams
 import com.github.damontecres.stashapp.ui.pages.SearchForDialog
@@ -245,7 +246,7 @@ fun ItemDetails(
     }
 
     showDialog?.let { params ->
-        DialogPopup(
+        params.textInput?.let { InputTextDialog(onDismissRequest = { showDialog = null }, action = it) } ?: DialogPopup(
             showDialog = true,
             title = params.title,
             dialogItems = params.items,

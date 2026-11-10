@@ -40,6 +40,7 @@ import com.github.damontecres.stashapp.ui.components.DialogPopup
 import com.github.damontecres.stashapp.ui.components.ItemOnClicker
 import com.github.damontecres.stashapp.ui.components.ItemsRow
 import com.github.damontecres.stashapp.ui.components.LongClicker
+import com.github.damontecres.stashapp.ui.components.filter.InputTextDialog
 import com.github.damontecres.stashapp.ui.pages.DialogParams
 import com.github.damontecres.stashapp.ui.pages.SearchForDialog
 import com.github.damontecres.stashapp.ui.pages.SearchForParams
@@ -272,7 +273,7 @@ fun ImageOverlay(
         }
     }
     showDialog?.let { params ->
-        DialogPopup(
+        params.textInput?.let { InputTextDialog(onDismissRequest = { showDialog = null }, action = it) } ?: DialogPopup(
             showDialog = true,
             title = params.title,
             dialogItems = params.items,
