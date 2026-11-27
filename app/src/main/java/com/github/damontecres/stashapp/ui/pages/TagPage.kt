@@ -148,7 +148,7 @@ fun TagPage(
 
         // Scenes
         var scenesSubTags by rememberSaveable { mutableStateOf(false) }
-        var scenesFilter by rememberSaveable(scenesSubTags, saver = filterArgsSaver) {
+        var scenesFilter by rememberSaveable(saver = filterArgsSaver) {
             mutableStateOf(
                 FilterArgs(
                     DataType.SCENE,
@@ -172,11 +172,29 @@ fun TagPage(
                         modifier = Modifier,
                         positionCallback = positionCallback,
                         subToggleLabel = subToggleLabel,
-                        onSubToggleCheck = { scenesSubTags = it },
+                        onSubToggleCheck = { checked ->
+                            scenesSubTags = checked
+                            // Only swap the tag restriction so an applied saved filter is kept
+                            scenesFilter =
+                                scenesFilter.copy(
+                                    objectFilter =
+                                        (scenesFilter.objectFilter as SceneFilterType)
+                                            .copy(tags = tagsFunc(checked)),
+                                )
+                        },
                         subToggleChecked = scenesSubTags,
                         subToggleEnabled = subToggleEnabled,
                         composeUiConfig = uiConfig,
                         onFilterChange = { scenesFilter = it },
+                        transformSavedFilter = { saved ->
+                            saved.copy(
+                                objectFilter =
+                                    SceneFilterType(
+                                        tags = tagsFunc(scenesSubTags),
+                                        AND = Optional.presentIfNotNull(saved.objectFilter as? SceneFilterType),
+                                    ),
+                            )
+                        },
                     )
                 }
             }

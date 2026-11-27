@@ -262,6 +262,10 @@ fun StashGridTab(
     subToggleChecked: Boolean = false,
     subToggleEnabled: Boolean = true,
     cardContext: ((index: Int, item: StashData) -> CardContext)? = null,
+    /**
+     * If non-null, enables the saved filters button and maps a picked saved filter through this before applying it
+     */
+    transformSavedFilter: ((FilterArgs) -> FilterArgs)? = null,
 ) {
     val navigationManager = LocalGlobalContext.current.navigationManager
     LaunchedEffect(server, initialFilter) {
@@ -276,12 +280,13 @@ fun StashGridTab(
             restorePosition = viewModel.savedPosition,
             itemOnClick = itemOnClick,
             longClicker = longClicker,
-            filterUiMode = FilterUiMode.CREATE_FILTER,
+            filterUiMode =
+                if (transformSavedFilter != null) FilterUiMode.SAVED_FILTERS else FilterUiMode.CREATE_FILTER,
             createFilter = {
                 navigationManager.navigate(
                     Destination.CreateFilter(
                         dataType = newPager.filter.dataType,
-                        startingFilter = newPager.filter,
+                        startingFilter = if (it == CreateFilter.NEW_FILTER) null else newPager.filter,
                     ),
                 )
             },
@@ -292,6 +297,14 @@ fun StashGridTab(
                 viewModel.setFilter(server, it, composeUiConfig.cardSettings.columns, SortMemory.SAVE)
                 onFilterChange?.invoke(it)
             },
+            onSavedFilterSelected =
+                transformSavedFilter?.let { transform ->
+                    {
+                        val newFilter = transform(it)
+                        viewModel.setFilter(server, newFilter, composeUiConfig.cardSettings.columns, SortMemory.SAVE)
+                        onFilterChange.invoke(newFilter)
+                    }
+                },
             letterPosition = viewModel::findLetterPosition,
             subToggleLabel = subToggleLabel,
             onSubToggleCheck = onSubToggleCheck,

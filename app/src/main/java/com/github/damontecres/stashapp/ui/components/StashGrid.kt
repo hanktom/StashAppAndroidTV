@@ -119,6 +119,10 @@ fun StashGridControls(
     initialPosition: Int = 0,
     restorePosition: Int = -1,
     itemOnLongClick: ((Any) -> Unit)? = null,
+    /**
+     * Called when a saved filter is picked, defaults to [updateFilter]
+     */
+    onSavedFilterSelected: ((FilterArgs) -> Unit)? = null,
     positionCallback: ((columns: Int, position: Int) -> Unit)? = null,
     subToggleLabel: String? = null,
     onSubToggleCheck: ((Boolean) -> Unit)? = null,
@@ -178,7 +182,7 @@ fun StashGridControls(
                                         .focusRequester(rowFocusRequester)
                                         .focusProperties { down = gridFocusRequester },
                                 dataType = dataType,
-                                onFilterChange = { updateFilter(it) },
+                                onFilterChange = { (onSavedFilterSelected ?: updateFilter).invoke(it) },
                                 onCreateFilter = { createFilter.invoke(CreateFilter.NEW_FILTER) },
                                 onFCreateFromFilter = { createFilter.invoke(CreateFilter.FROM_CURRENT) },
                             )
