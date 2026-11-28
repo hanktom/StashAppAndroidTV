@@ -233,7 +233,17 @@ class MutationEngine(
         args: Map<String, Any?>,
     ): Any? {
         val mutation = RunPluginOperationMutation(plugin_id = pluginId, args = args)
-        return executeMutation(mutation).data?.runPluginOperation
+        val response = executeMutation(mutation)
+        // A failing plugin comes back as data={runPluginOperation: null} plus errors, which
+        // executeMutation treats as a success
+        val errors = response.errors
+        if (!errors.isNullOrEmpty()) {
+            // Python plugins report "RuntimeError: <text for the user>"
+            val message = errors.joinToString("\n") { it.message.removePrefix("RuntimeError: ") }
+            Log.e(TAG, "Errors in plugin operation $pluginId: $errors")
+            throw MutationException(-1, mutation.name(), message)
+        }
+        return response.data?.runPluginOperation
     }
 
     /**
