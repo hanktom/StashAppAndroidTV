@@ -19,6 +19,14 @@ interface RecentSearchItemsDao {
         dataType: DataType,
     ): List<RecentSearchItem>
 
+    @Query("SELECT * FROM recent_search_items WHERE serverUrl = :serverUrl AND dataType = :dataType ORDER BY timestamp DESC LIMIT :count OFFSET :offset")
+    fun getMostRecentPage(
+        count: Int,
+        offset: Int,
+        serverUrl: String,
+        dataType: DataType,
+    ): List<RecentSearchItem>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     fun insert(vararg items: RecentSearchItem)
 

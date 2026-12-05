@@ -42,7 +42,9 @@ import com.github.damontecres.stashapp.api.type.CriterionModifier
 import com.github.damontecres.stashapp.api.type.FindFilterType
 import com.github.damontecres.stashapp.api.type.GalleryFilterType
 import com.github.damontecres.stashapp.api.type.GroupCreateInput
+import com.github.damontecres.stashapp.api.type.IntCriterionInput
 import com.github.damontecres.stashapp.api.type.PerformerCreateInput
+import com.github.damontecres.stashapp.api.type.PerformerFilterType
 import com.github.damontecres.stashapp.api.type.SortDirectionEnum
 import com.github.damontecres.stashapp.api.type.StringCriterionInput
 import com.github.damontecres.stashapp.api.type.TagCreateInput
@@ -67,12 +69,191 @@ import com.github.damontecres.stashapp.util.StashServer
 import com.github.damontecres.stashapp.util.isNotNullOrBlank
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val TAG = "SearchForPage"
+
+/** Start loading the next batch when the focused card is within this many items of the end of the row. */
+private const val LOAD_MORE_THRESHOLD = 5
+
+private class Batch(
+    val items: List<StashData>,
+    val exhausted: Boolean,
+)
+
+/**
+ * A row that grows batch by batch. [fetch] must only advance its own paging state when it returns normally,
+ * so that a failed call can simply be retried. [loading] is set on the calling (main) thread before launching,
+ * which guarantees at most one [fetch] at a time.
+ */
+private class PagedItems(
+    private val fetch: suspend () -> Batch,
+) {
+    var items by mutableStateOf<List<StashData>>(listOf())
+        private set
+    @Volatile private var exhausted = false
+
+    @Volatile private var loading = false
+
+    @Volatile private var failedAt = Int.MIN_VALUE
+    private val seen = HashSet<String>()
+
+    fun onFocus(
+        index: Int,
+        scope: CoroutineScope,
+    ) {
+        // After a failure wait until focus moves to another card before trying again
+        if (index != failedAt && index >= items.size - LOAD_MORE_THRESHOLD) {
+            load(scope, index)
+        }
+    }
+
+    fun load(
+        scope: CoroutineScope,
+        focusIndex: Int = -1,
+    ) {
+        if (loading || exhausted) return
+        loading = true
+        scope.launch(Dispatchers.IO) {
+            try {
+                while (true) {
+                    val batch = fetch()
+                    // Keys in the LazyRow are item ids, so never append an id that is already there
+                    val new = batch.items.filter { seen.add(it.id) }
+                    if (new.isNotEmpty()) items = items + new
+                    if (batch.exhausted) {
+                        exhausted = true
+                        break
+                    }
+                    if (new.isNotEmpty()) break
+                }
+                failedAt = Int.MIN_VALUE
+            } catch (ex: CancellationException) {
+                throw ex
+            } catch (ex: Exception) {
+                Log.w(TAG, "Failed to load more items", ex)
+                failedAt = focusIndex
+            } finally {
+                loading = false
+            }
+        }
+    }
+}
+
+/**
+ * Performers by rating desc, then scene count desc, then the server's (name) order.
+ * The server only takes one sort key, so each rating level is paged by scene count separately.
+ */
+private class SuggestedPerformerLoader(
+    private val queryEngine: QueryEngine,
+    private val perPage: Int,
+) {
+    private sealed interface Step {
+        data class Rated(
+            val below: Int?,
+        ) : Step
+
+        data class Tier(
+            val rating: Int,
+            val page: Int,
+        ) : Step
+
+        data class Unrated(
+            val page: Int,
+        ) : Step
+
+        data object Done : Step
+    }
+
+    private var step: Step = Step.Rated(null)
+
+    // Items from steps that already succeeded in a batch that later failed
+    private val buffer = mutableListOf<PerformerData>()
+
+    val isDone: Boolean get() = step == Step.Done
+
+    suspend fun nextBatch(): List<PerformerData> {
+        while (buffer.size < perPage && step != Step.Done) {
+            val (items, next) = runStep(step)
+            buffer += items
+            step = next
+        }
+        return buffer.toList().also { buffer.clear() }
+    }
+
+    private suspend fun query(
+        sort: String,
+        page: Int,
+        rating: IntCriterionInput,
+    ): List<PerformerData> =
+        queryEngine.findPerformers(
+            FindFilterType(
+                direction = Optional.present(SortDirectionEnum.DESC),
+                per_page = Optional.present(perPage),
+                page = Optional.present(page),
+                sort = Optional.present(sort),
+            ),
+            PerformerFilterType(rating100 = Optional.present(rating)),
+        )
+
+    private suspend fun runStep(step: Step): Pair<List<PerformerData>, Step> =
+        when (step) {
+            is Step.Rated -> {
+                val rating =
+                    if (step.below == null) {
+                        IntCriterionInput(value = 0, modifier = CriterionModifier.NOT_NULL)
+                    } else {
+                        IntCriterionInput(value = step.below, modifier = CriterionModifier.LESS_THAN)
+                    }
+                val page = query(SortOption.Rating.key, 1, rating)
+                val order =
+                    compareByDescending<PerformerData> { it.rating100 ?: -1 }
+                        .thenByDescending { it.scene_count }
+                if (page.isEmpty()) {
+                    Pair(listOf(), Step.Unrated(1))
+                } else if (page.size < perPage) {
+                    Pair(page.sortedWith(order), Step.Unrated(1))
+                } else {
+                    val cutoff = page.last().rating100 ?: 0
+                    Pair(
+                        page.filter { (it.rating100 ?: 0) > cutoff }.sortedWith(order),
+                        Step.Tier(cutoff, 1),
+                    )
+                }
+            }
+
+            is Step.Tier -> {
+                val items =
+                    query(
+                        SortOption.ScenesCount.key,
+                        step.page,
+                        IntCriterionInput(value = step.rating, modifier = CriterionModifier.EQUALS),
+                    )
+                Pair(
+                    items,
+                    if (items.size < perPage) Step.Rated(step.rating) else Step.Tier(step.rating, step.page + 1),
+                )
+            }
+
+            is Step.Unrated -> {
+                val items =
+                    query(
+                        SortOption.ScenesCount.key,
+                        step.page,
+                        IntCriterionInput(value = 0, modifier = CriterionModifier.IS_NULL),
+                    )
+                Pair(items, if (items.size < perPage) Step.Done else Step.Unrated(step.page + 1))
+            }
+
+            Step.Done -> {
+                Pair(listOf(), Step.Done)
+            }
+        }
+}
 
 private val StashData.isFavorite: Boolean
     get() =
@@ -181,8 +362,6 @@ fun SearchForPage(
     var searchQuery by remember { mutableStateOf(startingSearchQuery) }
 
     var results by remember { mutableStateOf<SearchState>(SearchState.NoQuery) }
-    var suggestions by remember { mutableStateOf<List<StashData>>(listOf()) }
-    var recent by remember { mutableStateOf<List<StashData>>(listOf()) }
 
     val itemOnClickWrapper =
         { item: Any, _: FilterAndPosition? ->
@@ -260,23 +439,27 @@ fun SearchForPage(
         }
     }
 
-    if (showRecent) {
-        LaunchedEffect(Unit) {
-            scope.launch(StashCoroutineExceptionHandler() + Dispatchers.IO) {
+    val recentRow =
+        remember {
+            // Offset into the DAO's most-recent list. Rows deleted below shift later rows up, so they don't count.
+            var offset = 0
+            PagedItems {
                 val dao = StashApplication.getDatabase().recentSearchItemsDao()
                 val mostRecentIds =
                     dao
-                        .getMostRecent(perPage, server.url, dataType)
+                        .getMostRecentPage(perPage, offset, server.url, dataType)
                         .map { it.id }
                         .toMutableList()
+                val consumed = mostRecentIds.size
                 val order = mostRecentIds.withIndex().associate { it.value to it.index }
+                var deleted = 0
+                var found: List<StashData>? = null
                 // A recent item may have been deleted on the server, which fails the whole query.
-                // Never let that throw out of this coroutine: it would cancel the composition's
-                // scope and freeze the dialog. Drop the missing id and retry instead.
+                // Drop the missing id and retry instead.
                 var attempts = 0
-                while (mostRecentIds.isNotEmpty() && attempts++ < 25) {
+                while (found == null && mostRecentIds.isNotEmpty() && attempts++ < 25) {
                     try {
-                        recent =
+                        found =
                             when (dataType) {
                                 DataType.PERFORMER -> queryEngine.findPerformers(performerIds = mostRecentIds)
                                 DataType.TAG -> queryEngine.getTags(mostRecentIds)
@@ -285,7 +468,6 @@ fun SearchForPage(
                                 DataType.GROUP -> queryEngine.findGroups(groupIds = mostRecentIds)
                                 else -> listOf()
                             }.sortedBy { order[it.id] ?: Int.MAX_VALUE }
-                        break
                     } catch (ex: CancellationException) {
                         throw ex
                     } catch (ex: Exception) {
@@ -294,57 +476,79 @@ fun SearchForPage(
                                 .find(ex.message.orEmpty())
                                 ?.groupValues
                                 ?.get(1)
-                        if (missingId == null || !mostRecentIds.remove(missingId)) {
-                            Log.w(TAG, "Failed to load recent $dataType items", ex)
-                            break
-                        }
+                        if (missingId == null || !mostRecentIds.remove(missingId)) throw ex
                         Log.i(TAG, "Deleting missing recent item $dataType id=$missingId")
                         dao.delete(RecentSearchItem(server.url, missingId, dataType))
+                        deleted++
                     }
                 }
+                if (found == null && mostRecentIds.isNotEmpty()) {
+                    throw IllegalStateException("Too many missing recent $dataType items")
+                }
+                // Deleted rows are gone from the table, so only the surviving ones move the offset
+                offset += consumed - deleted
+                Batch(found.orEmpty(), consumed < perPage)
             }
         }
-    }
+    val recent = recentRow.items
 
-    if (showSuggestions && dataType in DATA_TYPE_SUGGESTIONS) {
-        LaunchedEffect(Unit) {
+    val suggestionsRow =
+        remember {
             val sortBy =
                 when (dataType) {
                     DataType.GALLERY -> SortOption.ImagesCount
-                    DataType.PERFORMER -> SortOption.Rating
                     else -> SortOption.ScenesCount
                 }
-            val filter =
-                FindFilterType(
-                    direction = Optional.present(SortDirectionEnum.DESC),
-                    per_page = Optional.present(perPage),
-                    sort = Optional.present(sortBy.key),
-                )
-            scope.launch(StashCoroutineExceptionHandler() + Dispatchers.IO) {
-                suggestions =
-                    when (dataType) {
-                        DataType.GALLERY -> {
-                            // Cannot add an image to a zip/folder gallery, so exclude them
-                            queryEngine.findGalleries(
-                                filter,
-                                GalleryFilterType(
-                                    path =
-                                        Optional.present(
-                                            StringCriterionInput(
-                                                value = "",
-                                                modifier = CriterionModifier.IS_NULL,
+            val performerLoader =
+                if (dataType == DataType.PERFORMER) SuggestedPerformerLoader(queryEngine, perPage) else null
+            var page = 1
+            PagedItems {
+                if (performerLoader != null) {
+                    val items = performerLoader.nextBatch()
+                    Batch(items, performerLoader.isDone)
+                } else {
+                    val filter =
+                        FindFilterType(
+                            direction = Optional.present(SortDirectionEnum.DESC),
+                            per_page = Optional.present(perPage),
+                            page = Optional.present(page),
+                            sort = Optional.present(sortBy.key),
+                        )
+                    val items =
+                        when (dataType) {
+                            DataType.GALLERY -> {
+                                // Cannot add an image to a zip/folder gallery, so exclude them
+                                queryEngine.findGalleries(
+                                    filter,
+                                    GalleryFilterType(
+                                        path =
+                                            Optional.present(
+                                                StringCriterionInput(
+                                                    value = "",
+                                                    modifier = CriterionModifier.IS_NULL,
+                                                ),
                                             ),
-                                        ),
-                                ),
-                            )
-                        }
+                                    ),
+                                )
+                            }
 
-                        else -> {
-                            queryEngine.find(dataType, filter)
+                            else -> {
+                                queryEngine.find(dataType, filter)
+                            }
                         }
-                    }
+                    page++
+                    Batch(items, items.size < perPage)
+                }
             }
         }
+    val suggestions = suggestionsRow.items
+
+    if (showRecent) {
+        LaunchedEffect(Unit) { recentRow.load(scope) }
+    }
+
+    if (showSuggestions && dataType in DATA_TYPE_SUGGESTIONS) {
+        LaunchedEffect(Unit) { suggestionsRow.load(scope) }
     }
 
     LaunchedEffect(startingSearchQuery) {
@@ -454,6 +658,8 @@ fun SearchForPage(
                     items = recent,
                     uiConfig = uiConfig,
                     itemOnClick = itemOnClickWrapper,
+                    longClicker = { _, _ -> },
+                    cardOnFocus = { focused, index -> if (focused) recentRow.onFocus(index, scope) },
                     modifier = Modifier.padding(start = startPadding, bottom = bottomPadding),
                 )
             }
@@ -465,6 +671,8 @@ fun SearchForPage(
                     items = suggestions,
                     uiConfig = uiConfig,
                     itemOnClick = itemOnClickWrapper,
+                    longClicker = { _, _ -> },
+                    cardOnFocus = { focused, index -> if (focused) suggestionsRow.onFocus(index, scope) },
                     modifier = Modifier.padding(start = startPadding, bottom = bottomPadding),
                 )
             }
