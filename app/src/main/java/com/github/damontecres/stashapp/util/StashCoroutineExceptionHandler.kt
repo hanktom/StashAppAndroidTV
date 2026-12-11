@@ -1,13 +1,12 @@
 package com.github.damontecres.stashapp.util
 
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.widget.Toast
 import com.github.damontecres.stashapp.StashApplication
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 import kotlin.coroutines.CoroutineContext
 
 /**
@@ -42,8 +41,12 @@ class StashCoroutineExceptionHandler(
         }
         Log.e(TAG, "Exception in coroutine", exception)
         if (toast != null || makeToast != null || autoToast) {
-            runBlocking {
-                withContext(Dispatchers.Main) {
+            // Show the toasts on the main thread without blocking. This handler is often invoked
+            // on the main thread itself (coroutines launched from a Compose scope), where the
+            // previous runBlocking { withContext(Dispatchers.Main) { ... } } deadlocked waiting
+            // for the very thread it was blocking, freezing the app until Android killed it (ANR).
+            val show = {
+                try {
                     toast?.show()
                     makeToast?.let { it(exception).show() }
                     if (autoToast) {
@@ -54,7 +57,14 @@ class StashCoroutineExceptionHandler(
                                 Toast.LENGTH_LONG,
                             ).show()
                     }
+                } catch (ex: Exception) {
+                    Log.e(TAG, "Failed to show error toast", ex)
                 }
+            }
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                show()
+            } else {
+                Handler(Looper.getMainLooper()).post { show() }
             }
         }
     }

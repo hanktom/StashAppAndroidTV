@@ -44,6 +44,7 @@ import com.github.damontecres.stashapp.util.SceneGroupOverrides
 import com.github.damontecres.stashapp.util.StashServer
 import com.github.damontecres.stashapp.util.SubsQueueOverrides
 import com.github.damontecres.stashapp.util.addSceneToGroup
+import com.github.damontecres.stashapp.util.describeDeleteError
 import com.github.damontecres.stashapp.util.findGroupsNotInScene
 import com.github.damontecres.stashapp.util.isNotNullOrBlank
 import com.github.damontecres.stashapp.util.readOnlyModeDisabled
@@ -378,37 +379,13 @@ class DefaultLongClicker(
                                         listOf(
                                             DialogItem("取消") {},
                                             DialogItem("刪除影片與檔案", Icons.Default.Delete) {
-                                                scope.launch(StashCoroutineExceptionHandler(autoToast = true)) {
-                                                    val ok =
-                                                        MutationEngine(StashServer.requireCurrentServer())
-                                                            .deleteScene(
-                                                                item.id,
-                                                                deleteFiles = true,
-                                                                deleteGenerated = true,
-                                                            )
-                                                    if (ok) {
-                                                        DeletedScenes.markDeleted(item.id)
-                                                        showShort("已刪除：$title")
-                                                    } else {
-                                                        showShort("刪除失敗")
-                                                    }
+                                                scope.launch(StashCoroutineExceptionHandler(autoToast = false)) {
+                                                    deleteSceneSafely(item.id, title, deleteFiles = true)
                                                 }
                                             },
                                             DialogItem("只從 Stash 移除（保留檔案）", Icons.Default.Delete) {
-                                                scope.launch(StashCoroutineExceptionHandler(autoToast = true)) {
-                                                    val ok =
-                                                        MutationEngine(StashServer.requireCurrentServer())
-                                                            .deleteScene(
-                                                                item.id,
-                                                                deleteFiles = false,
-                                                                deleteGenerated = true,
-                                                            )
-                                                    if (ok) {
-                                                        DeletedScenes.markDeleted(item.id)
-                                                        showShort("已刪除：$title")
-                                                    } else {
-                                                        showShort("刪除失敗")
-                                                    }
+                                                scope.launch(StashCoroutineExceptionHandler(autoToast = false)) {
+                                                    deleteSceneSafely(item.id, title, deleteFiles = false)
                                                 }
                                             },
                                         ),
@@ -419,6 +396,36 @@ class DefaultLongClicker(
                 }
             }
         onLongClick.invoke(DialogParams(true, title, items))
+    }
+
+    private suspend fun deleteSceneSafely(
+        sceneId: String,
+        title: String,
+        deleteFiles: Boolean,
+    ) {
+        val result =
+            runCatching {
+                MutationEngine(StashServer.requireCurrentServer())
+                    .deleteScene(sceneId, deleteFiles = deleteFiles, deleteGenerated = true)
+            }
+        val error = result.exceptionOrNull()
+        if (error is CancellationException) throw error
+        withContext(Dispatchers.Main) {
+            if (result.getOrNull() == true) {
+                DeletedScenes.markDeleted(sceneId)
+                showShort("已刪除：$title")
+            } else {
+                if (error != null) Log.e("DefaultLongClicker", "Failed to delete scene $sceneId", error)
+                val message = if (error != null) describeDeleteError(error) else "伺服器沒有刪除這部影片。"
+                onLongClick.invoke(
+                    DialogParams(
+                        fromLongClick = false,
+                        title = "刪除「$title」失敗\n\n$message",
+                        items = listOf(DialogItem("確定") {}),
+                    ),
+                )
+            }
+        }
     }
 }
 

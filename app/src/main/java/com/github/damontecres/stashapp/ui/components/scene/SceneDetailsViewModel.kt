@@ -36,6 +36,7 @@ import com.github.damontecres.stashapp.util.StashCoroutineExceptionHandler
 import com.github.damontecres.stashapp.util.StashServer
 import com.github.damontecres.stashapp.util.asMarkerData
 import com.github.damontecres.stashapp.util.createSceneSuggestionFilter
+import com.github.damontecres.stashapp.util.describeDeleteError
 import com.github.damontecres.stashapp.util.showSetRatingToast
 import com.github.damontecres.stashapp.util.plugin.RescrapeCandidatesResult
 import com.github.damontecres.stashapp.util.toLongMilliseconds
@@ -397,15 +398,25 @@ class SceneDetailsViewModel(
     fun deleteScene(
         deleteFiles: Boolean,
         deleteGenerated: Boolean,
-        onDeleted: (Boolean) -> Unit,
+        onDeleted: (success: Boolean, errorMessage: String?) -> Unit,
     ) {
         loadingState.value = SceneLoadingState.Loading
         viewModelScope.launch(exceptionHandler) {
-            val success = mutationEngine.deleteScene(sceneId, deleteFiles, deleteGenerated)
-            onDeleted(success)
+            val result = runCatching { mutationEngine.deleteScene(sceneId, deleteFiles, deleteGenerated) }
+            val error = result.exceptionOrNull()
+            if (error is CancellationException) throw error
+            if (error != null) Log.e(TAG, "Failed to delete scene $sceneId", error)
+            val success = result.getOrDefault(false)
             if (!success) {
                 scene?.let { loadingState.value = SceneLoadingState.Success(it) }
             }
+            val message =
+                when {
+                    success -> null
+                    error != null -> describeDeleteError(error)
+                    else -> "伺服器沒有刪除這部影片。"
+                }
+            onDeleted(success, message)
         }
     }
 

@@ -151,6 +151,16 @@ fun SceneDetailsPage(
     LaunchedEffect(Unit) {
         viewModel.init()
     }
+    var deleteError by remember { mutableStateOf<String?>(null) }
+    deleteError?.let { message ->
+        DialogPopup(
+            showDialog = true,
+            title = "刪除失敗\n\n$message",
+            dialogItems = listOf(DialogItem("確定") { deleteError = null }),
+            onDismissRequest = { deleteError = null },
+            waitToLoad = false,
+        )
+    }
 
     when (val state = loadingState) {
         SceneLoadingState.Error -> {
@@ -218,14 +228,12 @@ fun SceneDetailsPage(
                 onRescrape = { viewModel.startRescrape() },
                 onManualCodeRescrape = { manualCodeInput = state.scene.code.orEmpty() },
                 onSceneDelete = { deleteFiles, deleteGenerated ->
-                    viewModel.deleteScene(deleteFiles, deleteGenerated) {
-                        if (it) {
+                    viewModel.deleteScene(deleteFiles, deleteGenerated) { success, errorMessage ->
+                        if (success) {
                             Toast.makeText(context, "Deleted", Toast.LENGTH_SHORT).show()
                             navigationManager.goBack()
                         } else {
-                            Toast
-                                .makeText(context, "Error deleting scene", Toast.LENGTH_SHORT)
-                                .show()
+                            deleteError = errorMessage ?: "Error deleting scene"
                         }
                     }
                 },
