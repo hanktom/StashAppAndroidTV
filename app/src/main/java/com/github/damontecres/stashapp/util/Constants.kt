@@ -890,12 +890,14 @@ fun resolutionName(
 }
 
 fun VideoFile.bitRateString(): CharSequence {
-    if (bit_rate > (1024 * 1024)) {
-        return String.format(Locale.getDefault(), "%.1fMbps", bit_rate / (1024 * 1024.0))
-    } else if (bit_rate > (1024)) {
-        return String.format(Locale.getDefault(), "%.1fKbps", bit_rate / (1024.0))
+    // Int64 scalar is unmapped (Any); parsed as Int or Long depending on magnitude
+    val bitRate = (bit_rate as Number).toLong()
+    if (bitRate > (1024 * 1024)) {
+        return String.format(Locale.getDefault(), "%.1fMbps", bitRate / (1024 * 1024.0))
+    } else if (bitRate > (1024)) {
+        return String.format(Locale.getDefault(), "%.1fKbps", bitRate / (1024.0))
     } else {
-        return String.format(Locale.getDefault(), "%.1fbps", bit_rate.toDouble())
+        return String.format(Locale.getDefault(), "%.1fbps", bitRate.toDouble())
     }
 }
 

@@ -87,7 +87,7 @@ class SceneDetailsPresenter(
 
                 val res = "${videoFile.width}x${videoFile.height} @ ${
                     formatBytes(
-                        videoFile.bit_rate,
+                        (videoFile.bit_rate as Number).toLong(),
                         byteRateSuffixes,
                     )
                 }"

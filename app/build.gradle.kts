@@ -176,7 +176,10 @@ tasks.register("createGraphqlSchema") {
                     .filter { it.extension == "graphql" }
                     .files
                     .sorted()
-                    .joinToString("\n") { it.readText() },
+                    .joinToString("\n") { it.readText() }
+                    // Some broken files report a bit_rate larger than Int32, which would fail parsing
+                    // the whole response, so read it as a Long instead
+                    .replace(Regex("""\bbit_rate: Int!"""), "bit_rate: Int64!"),
         )
     }
 }
