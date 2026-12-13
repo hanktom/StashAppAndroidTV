@@ -66,7 +66,14 @@ import com.github.damontecres.stashapp.api.type.StudioUpdateInput
 import com.github.damontecres.stashapp.api.type.TagCreateInput
 import com.github.damontecres.stashapp.api.type.TagUpdateInput
 import com.github.damontecres.stashapp.data.OCounter
+import com.github.damontecres.stashapp.util.plugin.MERGE_SCENES_PLUGIN_ID
+import com.github.damontecres.stashapp.util.plugin.MergeCandidatesResult
+import com.github.damontecres.stashapp.util.plugin.MergePlan
+import com.github.damontecres.stashapp.util.plugin.MergeStatusResult
 import com.github.damontecres.stashapp.util.plugin.RESCRAPE_PLUGIN_ID
+import com.github.damontecres.stashapp.util.plugin.parseMergeCandidates
+import com.github.damontecres.stashapp.util.plugin.parseMergePlan
+import com.github.damontecres.stashapp.util.plugin.parseMergeStatus
 import com.github.damontecres.stashapp.util.plugin.RescrapeApplyResult
 import com.github.damontecres.stashapp.util.plugin.RescrapeCandidatesResult
 import com.github.damontecres.stashapp.util.plugin.parseRescrapeApply
@@ -278,6 +285,49 @@ class MutationEngine(
                     put("url", url)
                     if (!code.isNullOrBlank()) put("code", code)
                 },
+            ),
+        )
+
+    /** merge_scenes plugin: other scenes sharing this scene's 番號, plus a suggested part set */
+    suspend fun mergeCandidates(sceneId: String): MergeCandidatesResult =
+        parseMergeCandidates(
+            runPluginOperation(
+                MERGE_SCENES_PLUGIN_ID,
+                mapOf("mode" to "candidates", "scene_id" to sceneId),
+            ),
+        )
+
+    /** merge_scenes plugin: read-only ffprobe check of a part set */
+    suspend fun mergeCheck(sceneIds: List<String>): MergePlan =
+        parseMergePlan(
+            runPluginOperation(
+                MERGE_SCENES_PLUGIN_ID,
+                mapOf("mode" to "check", "scene_ids" to sceneIds.joinToString(",")),
+            ),
+        )
+
+    /** merge_scenes plugin: queue the merge; returns immediately (QUEUED/RUNNING/REJECTED) */
+    suspend fun mergeStart(
+        sceneIds: List<String>,
+        force: Boolean = false,
+    ): MergeStatusResult =
+        parseMergeStatus(
+            runPluginOperation(
+                MERGE_SCENES_PLUGIN_ID,
+                buildMap {
+                    put("mode", "merge")
+                    put("scene_ids", sceneIds.joinToString(","))
+                    if (force) put("force", true)
+                },
+            ),
+        )
+
+    /** merge_scenes plugin: progress of a merge, by the key `merge` returned */
+    suspend fun mergeStatus(key: String): MergeStatusResult =
+        parseMergeStatus(
+            runPluginOperation(
+                MERGE_SCENES_PLUGIN_ID,
+                mapOf("mode" to "status", "key" to key),
             ),
         )
 

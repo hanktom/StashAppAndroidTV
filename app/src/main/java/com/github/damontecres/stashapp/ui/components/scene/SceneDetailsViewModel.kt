@@ -38,10 +38,14 @@ import com.github.damontecres.stashapp.util.asMarkerData
 import com.github.damontecres.stashapp.util.createSceneSuggestionFilter
 import com.github.damontecres.stashapp.util.describeDeleteError
 import com.github.damontecres.stashapp.util.showSetRatingToast
+import com.github.damontecres.stashapp.util.plugin.MergeCandidatesResult
+import com.github.damontecres.stashapp.util.plugin.MergePlan
+import com.github.damontecres.stashapp.util.plugin.MergeStatusResult
 import com.github.damontecres.stashapp.util.plugin.RescrapeCandidatesResult
 import com.github.damontecres.stashapp.util.toLongMilliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class SceneDetailsViewModel(
@@ -74,6 +78,10 @@ class SceneDetailsViewModel(
 
     /** Hand-typed 番號 of the current rescrape session, sent again when applying */
     private var rescrapeManualCode: String? = null
+
+    val mergeState = MutableLiveData<MergeState>(MergeState.Idle)
+    private var mergeJob: Job? = null
+    private var mergeCheckJob: Job? = null
 
     val rating100 = MutableLiveData(0)
     val oCount = MutableLiveData(0)
@@ -395,6 +403,174 @@ class SceneDetailsViewModel(
         rescrapeState.value = RescrapeState.Idle
     }
 
+    fun startMerge() {
+        when (mergeState.value) {
+            MergeState.Loading, is MergeState.Running -> return
+            else -> {}
+        }
+        cancelMergeJobs()
+        mergeState.value = MergeState.Loading
+        mergeJob =
+            viewModelScope.launch {
+                try {
+                    val result = mutationEngine.mergeCandidates(sceneId)
+                    val ids = result.candidates.map { it.sceneId }.toSet()
+                    val selected = result.suggestedSceneIds.filter { it in ids }
+                    mergeState.value = MergeState.Selecting(result, selected, result.plan)
+                } catch (ex: CancellationException) {
+                    throw ex
+                } catch (ex: Exception) {
+                    Log.w(TAG, "Error querying merge candidates for $sceneId", ex)
+                    mergeState.value = MergeState.Failed(ex.message ?: ex.toString())
+                }
+            }
+    }
+
+    fun toggleMergeSelection(candidateSceneId: String) {
+        val current = mergeState.value as? MergeState.Selecting ?: return
+        if (current.submitting) return
+        val newSet =
+            if (candidateSceneId in current.selected) {
+                current.selected - candidateSceneId
+            } else {
+                current.selected + candidateSceneId
+            }
+        // Keep the candidate list order; the plugin orders by part number when it can
+        val selected = current.result.candidates.map { it.sceneId }.filter { it in newSet }
+        mergeCheckJob?.cancel()
+        if (selected.size < 2) {
+            mergeState.value = current.copy(selected = selected, plan = null, checking = false, error = null)
+            return
+        }
+        mergeState.value = current.copy(selected = selected, plan = null, checking = true, error = null)
+        mergeCheckJob =
+            viewModelScope.launch {
+                // Debounce quick D-pad toggles
+                delay(400)
+                val newState =
+                    try {
+                        val plan = mutationEngine.mergeCheck(selected)
+                        (mergeState.value as? MergeState.Selecting)?.copy(plan = plan, checking = false)
+                    } catch (ex: CancellationException) {
+                        throw ex
+                    } catch (ex: Exception) {
+                        Log.w(TAG, "Error checking merge of $selected", ex)
+                        (mergeState.value as? MergeState.Selecting)
+                            ?.copy(checking = false, error = ex.message ?: ex.toString())
+                    }
+                if (newState != null && newState.selected == selected) {
+                    mergeState.value = newState
+                }
+            }
+    }
+
+    fun confirmMerge() {
+        val current = mergeState.value as? MergeState.Selecting ?: return
+        if (current.submitting || current.checking || current.plan?.ok != true) return
+        val selected = current.selected
+        mergeCheckJob?.cancel()
+        mergeState.value = current.copy(submitting = true, error = null)
+        mergeJob =
+            viewModelScope.launch {
+                try {
+                    val result = mutationEngine.mergeStart(selected)
+                    if (result.status == MergeStatusResult.STATUS_REJECTED) {
+                        val app = StashApplication.getApplication()
+                        val lines =
+                            result.problems.ifEmpty {
+                                listOf(result.message ?: app.getString(R.string.merge_rejected))
+                            }
+                        mergeState.value =
+                            current.copy(
+                                plan = result.plan ?: current.plan,
+                                submitting = false,
+                                error = lines.joinToString("\n"),
+                                existingSceneId = result.newSceneId,
+                            )
+                        return@launch
+                    }
+                    val key = result.key
+                    if (key == null) {
+                        mergeState.value =
+                            current.copy(submitting = false, error = result.message ?: result.status)
+                        return@launch
+                    }
+                    pollMergeStatus(key, current.plan?.outputName, result)
+                } catch (ex: CancellationException) {
+                    throw ex
+                } catch (ex: Exception) {
+                    Log.w(TAG, "Error starting merge of $selected", ex)
+                    mergeState.value = current.copy(submitting = false, error = ex.message ?: ex.toString())
+                }
+            }
+    }
+
+    private suspend fun pollMergeStatus(
+        key: String,
+        outputName: String?,
+        first: MergeStatusResult,
+    ) {
+        var status = first
+        var failures = 0
+        while (true) {
+            when (status.status) {
+                MergeStatusResult.STATUS_SUCCESS -> {
+                    mergeState.value = MergeState.Success(status.newSceneId, outputName, status.subtitles)
+                    return
+                }
+
+                MergeStatusResult.STATUS_FAILED -> {
+                    mergeState.value =
+                        MergeState.Failed(
+                            status.error
+                                ?: StashApplication.getApplication().getString(R.string.merge_failed),
+                        )
+                    return
+                }
+
+                else ->
+                    mergeState.value =
+                        MergeState.Running(key, outputName, status.status, status.step ?: status.message)
+            }
+            delay(MERGE_POLL_INTERVAL_MS)
+            try {
+                status = mutationEngine.mergeStatus(key)
+                failures = 0
+            } catch (ex: CancellationException) {
+                throw ex
+            } catch (ex: Exception) {
+                // Keep polling through brief network hiccups; the merge runs on the server anyway
+                Log.w(TAG, "Error polling merge status $key", ex)
+                if (++failures >= 5) {
+                    mergeState.value = MergeState.Failed(ex.message ?: ex.toString())
+                    return
+                }
+            }
+        }
+    }
+
+    private fun cancelMergeJobs() {
+        mergeJob?.cancel()
+        mergeJob = null
+        mergeCheckJob?.cancel()
+        mergeCheckJob = null
+    }
+
+    /** Closes the dialog. A merge already queued keeps running on the server. */
+    fun cancelMerge() {
+        val wasRunning =
+            when (val s = mergeState.value) {
+                is MergeState.Running -> true
+                is MergeState.Selecting -> s.submitting
+                else -> false
+            }
+        cancelMergeJobs()
+        mergeState.value = MergeState.Idle
+        if (wasRunning) {
+            showShort(StashApplication.getApplication().getString(R.string.merge_continues_in_background))
+        }
+    }
+
     fun deleteScene(
         deleteFiles: Boolean,
         deleteGenerated: Boolean,
@@ -422,6 +598,7 @@ class SceneDetailsViewModel(
 
     companion object {
         private const val TAG = "SceneDetailsViewModel"
+        private const val MERGE_POLL_INTERVAL_MS = 4_000L
         val SERVER_KEY = object : CreationExtras.Key<StashServer> {}
         val SCENE_ID_KEY = object : CreationExtras.Key<String> {}
         val PAGE_SIZE_KEY = object : CreationExtras.Key<Int> {}
@@ -494,4 +671,44 @@ enum class AddRemove {
             list.remove(id)
         }
     }
+}
+
+/** State of the "合併分集…" flow (merge_scenes plugin) */
+sealed class MergeState {
+    data object Idle : MergeState()
+
+    /** Querying candidates */
+    data object Loading : MergeState()
+
+    data class Selecting(
+        val result: MergeCandidatesResult,
+        /** Checked scene ids, in candidate list order */
+        val selected: List<String>,
+        /** Plan for [selected]; null while checking or when fewer than two are checked */
+        val plan: MergePlan?,
+        val checking: Boolean = false,
+        /** The merge call is in flight */
+        val submitting: Boolean = false,
+        /** Check error, or the problems of a REJECTED merge */
+        val error: String? = null,
+        /** Set when the plugin says this set was already merged into that scene */
+        val existingSceneId: String? = null,
+    ) : MergeState()
+
+    data class Running(
+        val key: String,
+        val outputName: String?,
+        val status: String,
+        val step: String?,
+    ) : MergeState()
+
+    data class Success(
+        val newSceneId: String?,
+        val outputName: String?,
+        val subtitles: List<String>,
+    ) : MergeState()
+
+    data class Failed(
+        val message: String,
+    ) : MergeState()
 }

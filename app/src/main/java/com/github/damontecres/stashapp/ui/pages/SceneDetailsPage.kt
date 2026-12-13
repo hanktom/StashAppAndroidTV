@@ -9,6 +9,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Info
@@ -91,6 +92,8 @@ import com.github.damontecres.stashapp.ui.components.MarkerDurationDialog
 import com.github.damontecres.stashapp.ui.components.RowColumn
 import com.github.damontecres.stashapp.ui.components.filter.InputTextAction
 import com.github.damontecres.stashapp.ui.components.filter.InputTextDialog
+import com.github.damontecres.stashapp.ui.components.scene.MergeScenesDialog
+import com.github.damontecres.stashapp.ui.components.scene.MergeState
 import com.github.damontecres.stashapp.ui.components.scene.RescrapeDialog
 import com.github.damontecres.stashapp.ui.components.scene.RescrapeState
 import com.github.damontecres.stashapp.ui.components.scene.SceneDescriptionDialog
@@ -144,6 +147,7 @@ fun SceneDetailsPage(
     val studio by viewModel.studio.observeAsState(null)
     val suggestions by viewModel.suggestions.observeAsState(listOf())
     val rescrapeState by viewModel.rescrapeState.observeAsState(RescrapeState.Idle)
+    val mergeState by viewModel.mergeState.observeAsState(MergeState.Idle)
     // Non-null while the manual 番號 input is shown; the value is the prefill
     var manualCodeInput by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
@@ -227,6 +231,7 @@ fun SceneDetailsPage(
                 },
                 onRescrape = { viewModel.startRescrape() },
                 onManualCodeRescrape = { manualCodeInput = state.scene.code.orEmpty() },
+                onMergeParts = { viewModel.startMerge() },
                 onSceneDelete = { deleteFiles, deleteGenerated ->
                     viewModel.deleteScene(deleteFiles, deleteGenerated) { success, errorMessage ->
                         if (success) {
@@ -249,6 +254,16 @@ fun SceneDetailsPage(
                     viewModel.cancelRescrape()
                     manualCodeInput = prefill
                 },
+            )
+            MergeScenesDialog(
+                state = mergeState,
+                onToggle = viewModel::toggleMergeSelection,
+                onConfirm = viewModel::confirmMerge,
+                onGoToScene = { newSceneId ->
+                    viewModel.cancelMerge()
+                    navigationManager.navigate(Destination.Item(DataType.SCENE, newSceneId))
+                },
+                onDismiss = viewModel::cancelMerge,
             )
             manualCodeInput?.let { prefill ->
                 InputTextDialog(
@@ -303,6 +318,7 @@ fun SceneDetails(
     onSceneDelete: (deleteFiles: Boolean, deleteGenerated: Boolean) -> Unit,
     onRescrape: () -> Unit,
     onManualCodeRescrape: () -> Unit,
+    onMergeParts: () -> Unit,
     oCountAction: (action: suspend MutationEngine.(String) -> OCounter) -> Unit,
     onRatingChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
@@ -571,6 +587,12 @@ fun SceneDetails(
                                                     context.getString(R.string.rescrape_manual_code_action),
                                                     Icons.Default.Edit,
                                                 ) { onManualCodeRescrape() },
+                                            )
+                                            add(
+                                                DialogItem(
+                                                    context.getString(R.string.merge_action),
+                                                    Icons.Default.Add,
+                                                ) { onMergeParts() },
                                             )
                                         }
                                         if (uiConfig.preferences.advancedPreferences.experimentalFeaturesEnabled) {
