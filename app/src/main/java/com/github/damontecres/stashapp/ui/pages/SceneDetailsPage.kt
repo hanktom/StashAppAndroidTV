@@ -260,7 +260,9 @@ fun SceneDetailsPage(
                 state = mergeState,
                 previews = mergePreviews,
                 onToggle = viewModel::toggleMergeSelection,
-                onConfirm = viewModel::confirmMerge,
+                onConfirm = { viewModel.confirmMerge() },
+                onForceConfirm = { viewModel.confirmMerge(force = true) },
+                onForceDismiss = viewModel::dismissMergeForcePrompt,
                 onGoToScene = { newSceneId ->
                     viewModel.cancelMerge()
                     navigationManager.navigate(Destination.Item(DataType.SCENE, newSceneId))

@@ -474,16 +474,41 @@ class SceneDetailsViewModel(
             }
     }
 
-    fun confirmMerge() {
-        val current = mergeState.value as? MergeState.Selecting ?: return
+    /**
+     * Starts the merge. Without [force], asks first (via [MergeState.Selecting.forcePrompt]) when a
+     * selected part already carries the "可刪" tag, or when the plugin says this set was merged before.
+     */
+    fun confirmMerge(force: Boolean = false) {
+        val current =
+            (mergeState.value as? MergeState.Selecting)?.copy(forcePrompt = false) ?: return
         if (current.submitting || current.checking || current.plan?.ok != true) return
         val selected = current.selected
+        if (!force &&
+            current.result.candidates.any { it.sceneId in selected && it.alreadyMerged }
+        ) {
+            mergeState.value = current.copy(forcePrompt = true, error = null)
+            return
+        }
         mergeCheckJob?.cancel()
         mergeState.value = current.copy(submitting = true, error = null)
         mergeJob =
             viewModelScope.launch {
                 try {
-                    val result = mutationEngine.mergeStart(selected)
+                    val result = mutationEngine.mergeStart(selected, force)
+                    if (result.status == MergeStatusResult.STATUS_REJECTED &&
+                        !force &&
+                        result.newSceneId != null
+                    ) {
+                        // This exact set was merged before: let the user decide whether to redo it
+                        mergeState.value =
+                            current.copy(
+                                plan = result.plan ?: current.plan,
+                                submitting = false,
+                                existingSceneId = result.newSceneId,
+                                forcePrompt = true,
+                            )
+                        return@launch
+                    }
                     if (result.status == MergeStatusResult.STATUS_REJECTED) {
                         val app = StashApplication.getApplication()
                         val lines =
@@ -513,6 +538,12 @@ class SceneDetailsViewModel(
                     mergeState.value = current.copy(submitting = false, error = ex.message ?: ex.toString())
                 }
             }
+    }
+
+    /** Closes the "already merged, force?" question and goes back to picking parts */
+    fun dismissMergeForcePrompt() {
+        val current = mergeState.value as? MergeState.Selecting ?: return
+        mergeState.value = current.copy(forcePrompt = false)
     }
 
     private suspend fun pollMergeStatus(
@@ -747,6 +778,8 @@ sealed class MergeState {
         val error: String? = null,
         /** Set when the plugin says this set was already merged into that scene */
         val existingSceneId: String? = null,
+        /** Ask whether to force a merge of parts that were already merged */
+        val forcePrompt: Boolean = false,
     ) : MergeState()
 
     data class Running(

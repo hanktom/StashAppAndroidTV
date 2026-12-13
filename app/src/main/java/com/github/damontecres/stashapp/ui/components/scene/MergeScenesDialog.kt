@@ -65,6 +65,8 @@ fun MergeScenesDialog(
     previews: Map<String, MergePreview>,
     onToggle: (sceneId: String) -> Unit,
     onConfirm: () -> Unit,
+    onForceConfirm: () -> Unit,
+    onForceDismiss: () -> Unit,
     onGoToScene: (sceneId: String) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -73,7 +75,12 @@ fun MergeScenesDialog(
 
         MergeState.Loading -> MergeProgressDialog(stringResource(R.string.merge_loading), null, onDismiss, null)
 
-        is MergeState.Selecting -> MergeSelectDialog(state, previews, onToggle, onConfirm, onGoToScene, onDismiss)
+        is MergeState.Selecting -> {
+            MergeSelectDialog(state, previews, onToggle, onConfirm, onGoToScene, onDismiss)
+            if (state.forcePrompt) {
+                MergeForceDialog(state, onForceConfirm, onGoToScene, onForceDismiss)
+            }
+        }
 
         is MergeState.Running ->
             MergeProgressDialog(
@@ -334,6 +341,49 @@ private fun MergeSelectDialog(
                         if (state.submitting) R.string.merge_submitting else R.string.merge_checking,
                     ),
                 )
+            }
+        }
+    }
+}
+
+/** Asked before merging parts that were already merged: redo it with force, or back out */
+@Composable
+private fun MergeForceDialog(
+    state: MergeState.Selecting,
+    onForceConfirm: () -> Unit,
+    onGoToScene: (sceneId: String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    // Cancel gets the focus, so a stray OK press does not start a second merge
+    val focusRequester = rememberInitialFocus()
+    val mergedParts =
+        state.result.candidates
+            .filter { it.sceneId in state.selected && it.alreadyMerged }
+            .map { c ->
+                c.part?.let { context.getString(R.string.merge_part, it) }
+                    ?: (c.title ?: c.file ?: c.sceneId)
+            }
+    DialogSurface(width = 720, onDismiss = onDismiss) {
+        DialogTitle(stringResource(R.string.merge_force_title))
+        if (state.existingSceneId != null) {
+            BodyText(stringResource(R.string.merge_force_existing, state.existingSceneId))
+        }
+        if (mergedParts.isNotEmpty()) {
+            BodyText(stringResource(R.string.merge_force_parts, mergedParts.joinToString("、")))
+        }
+        BodyText(stringResource(R.string.merge_force_hint))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = onForceConfirm) {
+                Text(text = stringResource(R.string.merge_force_confirm))
+            }
+            if (state.existingSceneId != null) {
+                Button(onClick = { onGoToScene(state.existingSceneId) }) {
+                    Text(text = stringResource(R.string.merge_go_to_existing))
+                }
+            }
+            Button(onClick = onDismiss, modifier = Modifier.focusRequester(focusRequester)) {
+                Text(text = stringResource(R.string.merge_cancel))
             }
         }
     }

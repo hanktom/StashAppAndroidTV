@@ -305,5 +305,10 @@
     <string name="merge_tags_hint">原本各集已加上「0 已合併 (可刪)」tag，確認新檔沒問題後再自行刪除。</string>
     <string name="merge_failed">合併失敗</string>
     <string name="merge_rejected">伺服器拒絕合併</string>
+    <string name="merge_force_title">這些分集已經合併過</string>
+    <string name="merge_force_existing">這組已經合併成 scene %1$s。</string>
+    <string name="merge_force_parts">已合併過的分集：%1$s</string>
+    <string name="merge_force_hint">要強制（force）再合併一次嗎？會另外產生一個新的合併檔。</string>
+    <string name="merge_force_confirm">強制合併</string>
 
 </resources>
