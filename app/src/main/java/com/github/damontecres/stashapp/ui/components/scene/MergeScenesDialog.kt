@@ -29,6 +29,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -39,9 +42,14 @@ import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import androidx.tv.material3.surfaceColorAtElevation
+import coil3.compose.AsyncImage
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
+import coil3.request.transformations
 import com.github.damontecres.stashapp.R
 import com.github.damontecres.stashapp.ui.compat.Button
 import com.github.damontecres.stashapp.ui.compat.ListItem
+import com.github.damontecres.stashapp.ui.util.CoilPreviewTransformation
 import com.github.damontecres.stashapp.util.plugin.MergeCandidate
 import com.github.damontecres.stashapp.util.plugin.MergePlan
 import com.github.damontecres.stashapp.util.plugin.MergeStatusResult
@@ -54,6 +62,7 @@ import kotlinx.coroutines.delay
 @Composable
 fun MergeScenesDialog(
     state: MergeState,
+    previews: Map<String, MergePreview>,
     onToggle: (sceneId: String) -> Unit,
     onConfirm: () -> Unit,
     onGoToScene: (sceneId: String) -> Unit,
@@ -64,7 +73,7 @@ fun MergeScenesDialog(
 
         MergeState.Loading -> MergeProgressDialog(stringResource(R.string.merge_loading), null, onDismiss, null)
 
-        is MergeState.Selecting -> MergeSelectDialog(state, onToggle, onConfirm, onGoToScene, onDismiss)
+        is MergeState.Selecting -> MergeSelectDialog(state, previews, onToggle, onConfirm, onGoToScene, onDismiss)
 
         is MergeState.Running ->
             MergeProgressDialog(
@@ -137,7 +146,7 @@ private fun DialogTitle(text: String) {
 @Composable
 private fun BodyText(
     text: String,
-    color: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    color: Color = MaterialTheme.colorScheme.onSurfaceVariant,
     maxLines: Int = Int.MAX_VALUE,
 ) {
     Text(
@@ -234,6 +243,7 @@ private fun MergeResultDialog(
 @Composable
 private fun MergeSelectDialog(
     state: MergeState.Selecting,
+    previews: Map<String, MergePreview>,
     onToggle: (sceneId: String) -> Unit,
     onConfirm: () -> Unit,
     onGoToScene: (sceneId: String) -> Unit,
@@ -259,17 +269,18 @@ private fun MergeSelectDialog(
         )
         Row(
             horizontalArrangement = Arrangement.spacedBy(16.dp),
-            modifier = Modifier.fillMaxWidth().height(320.dp),
+            modifier = Modifier.fillMaxWidth().height(360.dp),
         ) {
             LazyColumn(
                 contentPadding = PaddingValues(vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
-                modifier = Modifier.weight(1f).fillMaxHeight(),
+                modifier = Modifier.weight(1.4f).fillMaxHeight(),
             ) {
                 itemsIndexed(candidates, key = { _, c -> c.sceneId }) { index, candidate ->
                     MergeCandidateRow(
                         context = context,
                         candidate = candidate,
+                        preview = previews[candidate.sceneId],
                         checked = candidate.sceneId in state.selected,
                         enabled = !state.submitting,
                         onClick = { onToggle(candidate.sceneId) },
@@ -391,6 +402,7 @@ private fun MergePlanSummary(
 private fun MergeCandidateRow(
     context: Context,
     candidate: MergeCandidate,
+    preview: MergePreview?,
     checked: Boolean,
     enabled: Boolean,
     onClick: () -> Unit,
@@ -417,12 +429,17 @@ private fun MergeCandidateRow(
         headlineContent = {
             Text(
                 text = candidate.file ?: candidate.title ?: candidate.sceneId,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         },
         overlineContent = { Text(text = overline) },
-        supportingContent = if (details.isNotBlank()) ({ Text(text = details, maxLines = 1) }) else null,
+        supportingContent = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (details.isNotBlank()) Text(text = details, maxLines = 1)
+                MergeOpeningFrames(preview)
+            }
+        },
         leadingContent = {
             if (checked) {
                 Icon(imageVector = Icons.Default.Check, contentDescription = null)
@@ -430,6 +447,65 @@ private fun MergeCandidateRow(
         },
         modifier = modifier,
     )
+}
+
+private val FRAME_HEIGHT = 63.dp
+
+/** Sprite frames from the start of a part, so the parts can be ordered by eye */
+@Composable
+private fun MergeOpeningFrames(preview: MergePreview?) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.height(FRAME_HEIGHT + 16.dp),
+    ) {
+        when {
+            // Still loading
+            preview == null -> {}
+
+            preview.frames.isNotEmpty() ->
+                preview.frames.forEach { sprite ->
+                    val width = FRAME_HEIGHT * (sprite.w.toFloat() / sprite.h)
+                    val widthPx = with(density) { width.roundToPx() }
+                    val heightPx = with(density) { FRAME_HEIGHT.roundToPx() }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        AsyncImage(
+                            model =
+                                ImageRequest
+                                    .Builder(context)
+                                    .data(sprite.url)
+                                    .memoryCachePolicy(CachePolicy.ENABLED)
+                                    .transformations(CoilPreviewTransformation(sprite, widthPx, heightPx))
+                                    .build(),
+                            contentDescription = null,
+                            contentScale = ContentScale.None,
+                            modifier =
+                                Modifier
+                                    .width(width)
+                                    .height(FRAME_HEIGHT)
+                                    .background(Color.Black),
+                        )
+                        Text(
+                            text = formatDuration(sprite.start.inWholeSeconds.toDouble()),
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
+
+            preview.screenshotUrl != null ->
+                AsyncImage(
+                    model = preview.screenshotUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier =
+                        Modifier
+                            .width(FRAME_HEIGHT * 16 / 9)
+                            .height(FRAME_HEIGHT)
+                            .background(Color.Black),
+                )
+        }
+    }
 }
 
 private fun formatDuration(seconds: Double): String {

@@ -65,8 +65,6 @@ import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.extractor.text.SubtitleParser
-import androidx.media3.extractor.text.webvtt.WebvttParser
 import androidx.media3.ui.SubtitleView
 import androidx.media3.ui.compose.PlayerSurface
 import androidx.media3.ui.compose.SURFACE_TYPE_SURFACE_VIEW
@@ -115,7 +113,7 @@ import com.github.damontecres.stashapp.util.ComposePager
 import com.github.damontecres.stashapp.util.LoggingCoroutineExceptionHandler
 import com.github.damontecres.stashapp.util.MutationEngine
 import com.github.damontecres.stashapp.util.QueryEngine
-import com.github.damontecres.stashapp.util.StashClient
+import com.github.damontecres.stashapp.util.fetchSpriteData
 import com.github.damontecres.stashapp.util.StashCoroutineExceptionHandler
 import com.github.damontecres.stashapp.util.StashServer
 import com.github.damontecres.stashapp.util.findActivity
@@ -138,12 +136,10 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.Request
 import timber.log.Timber
 import java.util.Locale
 import kotlin.properties.Delegates
 import kotlin.time.Duration
-import kotlin.time.Duration.Companion.microseconds
 import kotlin.time.Duration.Companion.milliseconds
 
 const val TAG = "PlaybackPageContent"
@@ -291,65 +287,10 @@ class PlaybackViewModel :
         }
     }
 
-    @OptIn(UnstableApi::class)
     private suspend fun fetchSprites(
         sceneId: String,
         vttUrl: String,
-    ): List<SpriteData> =
-        withContext(Dispatchers.Default) {
-            val res =
-                withContext(Dispatchers.IO) {
-                    server.okHttpClient
-                        .newCall(
-                            Request.Builder().url(vttUrl).build(),
-                        ).execute()
-                }
-            if (res.isSuccessful) {
-                res.body.use {
-                    it?.bytes()?.let {
-                        try {
-                            val baseUrl = StashClient.getServerRoot(server.url)
-                            val regex = Regex("(\\w+\\.\\w+)#xywh=(\\d+),(\\d+),(\\d+),(\\d+)")
-                            val spriteData = mutableListOf<SpriteData>()
-                            WebvttParser().parse(it, SubtitleParser.OutputOptions.allCues()) {
-                                val start = it.startTimeUs.microseconds
-                                val end = it.endTimeUs.microseconds
-                                it.cues.firstOrNull()?.text?.let { cue ->
-                                    val m = regex.matchEntire(cue)
-                                    if (m != null) {
-                                        val url = "$baseUrl/scene/${m.groupValues[1]}"
-                                        val x = m.groupValues[2].toInt()
-                                        val y = m.groupValues[3].toInt()
-                                        val w = m.groupValues[4].toInt()
-                                        val h = m.groupValues[5].toInt()
-                                        val sprite =
-                                            SpriteData(
-                                                start = start,
-                                                end = end,
-                                                url = url,
-                                                x = x,
-                                                y = y,
-                                                w = w,
-                                                h = h,
-                                            )
-//                                        Log.v(TAG, "sprite=$sprite")
-                                        spriteData.add(sprite)
-                                    }
-                                }
-                            }
-                            return@withContext spriteData
-                        } catch (ex: Exception) {
-                            Timber.w(ex, "Error parsing sprites for %s", sceneId)
-                            return@withContext emptyList()
-                        }
-                    }
-                    emptyList()
-                }
-            } else {
-                Timber.d("No sprites for %s", sceneId)
-                return@withContext emptyList()
-            }
-        }
+    ): List<SpriteData> = fetchSpriteData(server, sceneId, vttUrl)
 
     private fun refreshScene(sceneId: String) {
         // Fetch o-count & markers

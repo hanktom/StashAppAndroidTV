@@ -38,6 +38,8 @@ import com.github.damontecres.stashapp.util.asMarkerData
 import com.github.damontecres.stashapp.util.createSceneSuggestionFilter
 import com.github.damontecres.stashapp.util.describeDeleteError
 import com.github.damontecres.stashapp.util.showSetRatingToast
+import com.github.damontecres.stashapp.ui.components.playback.SpriteData
+import com.github.damontecres.stashapp.util.fetchSpriteData
 import com.github.damontecres.stashapp.util.plugin.MergeCandidatesResult
 import com.github.damontecres.stashapp.util.plugin.MergePlan
 import com.github.damontecres.stashapp.util.plugin.MergeStatusResult
@@ -45,8 +47,11 @@ import com.github.damontecres.stashapp.util.plugin.RescrapeCandidatesResult
 import com.github.damontecres.stashapp.util.toLongMilliseconds
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.seconds
 
 class SceneDetailsViewModel(
     val server: StashServer,
@@ -82,6 +87,10 @@ class SceneDetailsViewModel(
     val mergeState = MutableLiveData<MergeState>(MergeState.Idle)
     private var mergeJob: Job? = null
     private var mergeCheckJob: Job? = null
+
+    /** Opening frames of each merge candidate, keyed by scene id; filled in after the candidates load */
+    val mergePreviews = MutableLiveData<Map<String, MergePreview>>(emptyMap())
+    private var mergePreviewJob: Job? = null
 
     val rating100 = MutableLiveData(0)
     val oCount = MutableLiveData(0)
@@ -417,6 +426,7 @@ class SceneDetailsViewModel(
                     val ids = result.candidates.map { it.sceneId }.toSet()
                     val selected = result.suggestedSceneIds.filter { it in ids }
                     mergeState.value = MergeState.Selecting(result, selected, result.plan)
+                    loadMergePreviews(result.candidates.map { it.sceneId })
                 } catch (ex: CancellationException) {
                     throw ex
                 } catch (ex: Exception) {
@@ -549,7 +559,48 @@ class SceneDetailsViewModel(
         }
     }
 
+    /**
+     * Loads each candidate's sprite frames from roughly its first minute, so the parts can be
+     * told apart and put in order by eye. Falls back to the cover screenshot without sprites.
+     */
+    private fun loadMergePreviews(sceneIds: List<String>) {
+        mergePreviewJob?.cancel()
+        mergePreviews.value = emptyMap()
+        mergePreviewJob =
+            viewModelScope.launch {
+                val previews =
+                    sceneIds
+                        .map { id ->
+                            async {
+                                try {
+                                    val scene = queryEngine.getScene(id) ?: return@async null
+                                    val frames =
+                                        scene.paths.vtt
+                                            ?.takeIf { it.isNotBlank() }
+                                            ?.let { fetchSpriteData(server, id, it) }
+                                            .orEmpty()
+                                    // Frames are in time order: the ones in the first minute, at least
+                                    // MIN (sprites are often ~36 s apart), at most MAX
+                                    val opening = frames.count { it.start < MERGE_PREVIEW_SPAN }
+                                    val count = opening.coerceIn(MERGE_PREVIEW_MIN_FRAMES, MERGE_PREVIEW_MAX_FRAMES)
+                                    id to MergePreview(frames.take(count), scene.paths.screenshot)
+                                } catch (ex: CancellationException) {
+                                    throw ex
+                                } catch (ex: Exception) {
+                                    Log.w(TAG, "Error loading merge preview for $id", ex)
+                                    null
+                                }
+                            }
+                        }.awaitAll()
+                        .filterNotNull()
+                        .toMap()
+                mergePreviews.value = previews
+            }
+    }
+
     private fun cancelMergeJobs() {
+        mergePreviewJob?.cancel()
+        mergePreviewJob = null
         mergeJob?.cancel()
         mergeJob = null
         mergeCheckJob?.cancel()
@@ -599,6 +650,9 @@ class SceneDetailsViewModel(
     companion object {
         private const val TAG = "SceneDetailsViewModel"
         private const val MERGE_POLL_INTERVAL_MS = 4_000L
+        private val MERGE_PREVIEW_SPAN = 60.seconds
+        private const val MERGE_PREVIEW_MIN_FRAMES = 3
+        private const val MERGE_PREVIEW_MAX_FRAMES = 4
         val SERVER_KEY = object : CreationExtras.Key<StashServer> {}
         val SCENE_ID_KEY = object : CreationExtras.Key<String> {}
         val PAGE_SIZE_KEY = object : CreationExtras.Key<Int> {}
@@ -712,3 +766,9 @@ sealed class MergeState {
         val message: String,
     ) : MergeState()
 }
+
+/** Opening frames of a merge candidate; [frames] is empty when the scene has no sprites */
+data class MergePreview(
+    val frames: List<SpriteData>,
+    val screenshotUrl: String?,
+)

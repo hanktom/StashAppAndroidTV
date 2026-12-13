@@ -148,6 +148,7 @@ fun SceneDetailsPage(
     val suggestions by viewModel.suggestions.observeAsState(listOf())
     val rescrapeState by viewModel.rescrapeState.observeAsState(RescrapeState.Idle)
     val mergeState by viewModel.mergeState.observeAsState(MergeState.Idle)
+    val mergePreviews by viewModel.mergePreviews.observeAsState(emptyMap())
     // Non-null while the manual 番號 input is shown; the value is the prefill
     var manualCodeInput by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
@@ -257,6 +258,7 @@ fun SceneDetailsPage(
             )
             MergeScenesDialog(
                 state = mergeState,
+                previews = mergePreviews,
                 onToggle = viewModel::toggleMergeSelection,
                 onConfirm = viewModel::confirmMerge,
                 onGoToScene = { newSceneId ->
