@@ -2,6 +2,27 @@ package com.github.damontecres.stashapp.ui.components.scene
 
 import android.content.Context
 import android.text.format.Formatter
+import android.util.Log
+import androidx.annotation.OptIn
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.core.net.toUri
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.compose.PlayerSurface
+import androidx.media3.ui.compose.SURFACE_TYPE_TEXTURE_VIEW
+import androidx.media3.ui.compose.modifiers.resizeWithContentScale
+import androidx.media3.ui.compose.state.rememberPresentationState
+import com.github.damontecres.stashapp.ui.LocalGlobalContext
+import com.github.damontecres.stashapp.ui.LocalPlayerContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,7 +52,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,13 +63,9 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import androidx.tv.material3.surfaceColorAtElevation
 import coil3.compose.AsyncImage
-import coil3.request.CachePolicy
-import coil3.request.ImageRequest
-import coil3.request.transformations
 import com.github.damontecres.stashapp.R
 import com.github.damontecres.stashapp.ui.compat.Button
 import com.github.damontecres.stashapp.ui.compat.ListItem
-import com.github.damontecres.stashapp.ui.util.CoilPreviewTransformation
 import com.github.damontecres.stashapp.util.plugin.MergeCandidate
 import com.github.damontecres.stashapp.util.plugin.MergePlan
 import com.github.damontecres.stashapp.util.plugin.MergeStatusResult
@@ -458,6 +474,7 @@ private fun MergeCandidateRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var focused by remember { mutableStateOf(false) }
     val overline =
         listOfNotNull(
             candidate.part?.let { context.getString(R.string.merge_part, it) }
@@ -487,7 +504,7 @@ private fun MergeCandidateRow(
         supportingContent = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (details.isNotBlank()) Text(text = details, maxLines = 1)
-                MergeOpeningFrames(preview)
+                MergePreviewVideo(preview, focused)
             }
         },
         leadingContent = {
@@ -495,65 +512,90 @@ private fun MergeCandidateRow(
                 Icon(imageVector = Icons.Default.Check, contentDescription = null)
             }
         },
-        modifier = modifier,
+        modifier = modifier.onFocusChanged { focused = it.hasFocus },
     )
 }
 
-private val FRAME_HEIGHT = 63.dp
+private val PREVIEW_HEIGHT = 90.dp
+private val PREVIEW_WIDTH = 160.dp
+private const val PREVIEW_DELAY_MS = 400L
+private const val TAG = "MergeScenesDialog"
 
 /** Sprite frames from the start of a part, so the parts can be ordered by eye */
+/**
+ * Stash's preview video while the row has focus (same shared player as the grid cards),
+ * otherwise the scene's screenshot.
+ */
+@OptIn(UnstableApi::class)
 @Composable
-private fun MergeOpeningFrames(preview: MergePreview?) {
+private fun MergePreviewVideo(
+    preview: MergePreview?,
+    focused: Boolean,
+) {
     val context = LocalContext.current
-    val density = LocalDensity.current
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier.height(FRAME_HEIGHT + 16.dp),
+    var play by remember { mutableStateOf(false) }
+    LaunchedEffect(focused) {
+        play = false
+        if (focused) {
+            delay(PREVIEW_DELAY_MS)
+            play = true
+        }
+    }
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier =
+            Modifier
+                .width(PREVIEW_WIDTH)
+                .height(PREVIEW_HEIGHT)
+                .background(Color.Black),
     ) {
-        when {
-            // Still loading
-            preview == null -> {}
-
-            preview.frames.isNotEmpty() ->
-                preview.frames.forEach { sprite ->
-                    val width = FRAME_HEIGHT * (sprite.w.toFloat() / sprite.h)
-                    val widthPx = with(density) { width.roundToPx() }
-                    val heightPx = with(density) { FRAME_HEIGHT.roundToPx() }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        AsyncImage(
-                            model =
-                                ImageRequest
-                                    .Builder(context)
-                                    .data(sprite.url)
-                                    .memoryCachePolicy(CachePolicy.ENABLED)
-                                    .transformations(CoilPreviewTransformation(sprite, widthPx, heightPx))
-                                    .build(),
-                            contentDescription = null,
-                            contentScale = ContentScale.None,
-                            modifier =
-                                Modifier
-                                    .width(width)
-                                    .height(FRAME_HEIGHT)
-                                    .background(Color.Black),
-                        )
-                        Text(
-                            text = formatDuration(sprite.start.inWholeSeconds.toDouble()),
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                    }
-                }
-
-            preview.screenshotUrl != null ->
-                AsyncImage(
-                    model = preview.screenshotUrl,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier =
-                        Modifier
-                            .width(FRAME_HEIGHT * 16 / 9)
-                            .height(FRAME_HEIGHT)
-                            .background(Color.Black),
+        val previewUrl = preview?.previewUrl
+        var coverSurface = true
+        if (play && previewUrl != null) {
+            val player = LocalPlayerContext.current.player(context, LocalGlobalContext.current.server)
+            LaunchedEffect(player, previewUrl) {
+                player.volume = 0f
+                player.setMediaItem(
+                    MediaItem
+                        .Builder()
+                        .setUri(previewUrl.toUri())
+                        .setMimeType(MimeTypes.VIDEO_MP4)
+                        .build(),
+                    C.TIME_UNSET,
                 )
+                player.playWhenReady = true
+                player.prepare()
+            }
+            DisposableEffect(player) {
+                val listener =
+                    object : Player.Listener {
+                        override fun onPlayerError(error: PlaybackException) {
+                            Log.w(TAG, "Merge preview playback failed: $previewUrl", error)
+                            player.stop()
+                        }
+                    }
+                player.addListener(listener)
+                onDispose {
+                    player.removeListener(listener)
+                    player.stop()
+                }
+            }
+            LifecycleStartEffect(Unit) { onStopOrDispose { player.stop() } }
+            val presentationState = rememberPresentationState(player)
+            PlayerSurface(
+                player = player,
+                surfaceType = SURFACE_TYPE_TEXTURE_VIEW,
+                modifier = Modifier.resizeWithContentScale(ContentScale.Fit, presentationState.videoSizeDp),
+            )
+            coverSurface = presentationState.coverSurface
+        }
+        if (coverSurface && preview?.screenshotUrl != null) {
+            AsyncImage(
+                model = preview.screenshotUrl,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize(),
+            )
         }
     }
 }

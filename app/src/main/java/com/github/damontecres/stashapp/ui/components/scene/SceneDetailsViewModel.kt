@@ -38,8 +38,6 @@ import com.github.damontecres.stashapp.util.asMarkerData
 import com.github.damontecres.stashapp.util.createSceneSuggestionFilter
 import com.github.damontecres.stashapp.util.describeDeleteError
 import com.github.damontecres.stashapp.util.showSetRatingToast
-import com.github.damontecres.stashapp.ui.components.playback.SpriteData
-import com.github.damontecres.stashapp.util.fetchSpriteData
 import com.github.damontecres.stashapp.util.plugin.MergeCandidatesResult
 import com.github.damontecres.stashapp.util.plugin.MergePlan
 import com.github.damontecres.stashapp.util.plugin.MergeStatusResult
@@ -605,16 +603,11 @@ class SceneDetailsViewModel(
                             async {
                                 try {
                                     val scene = queryEngine.getScene(id) ?: return@async null
-                                    val frames =
-                                        scene.paths.vtt
-                                            ?.takeIf { it.isNotBlank() }
-                                            ?.let { fetchSpriteData(server, id, it) }
-                                            .orEmpty()
-                                    // Frames are in time order: the ones in the first minute, at least
-                                    // MIN (sprites are often ~36 s apart), at most MAX
-                                    val opening = frames.count { it.start < MERGE_PREVIEW_SPAN }
-                                    val count = opening.coerceIn(MERGE_PREVIEW_MIN_FRAMES, MERGE_PREVIEW_MAX_FRAMES)
-                                    id to MergePreview(frames.take(count), scene.paths.screenshot)
+                                    id to
+                                        MergePreview(
+                                            previewUrl = scene.paths.preview?.takeIf { it.isNotBlank() },
+                                            screenshotUrl = scene.paths.screenshot,
+                                        )
                                 } catch (ex: CancellationException) {
                                     throw ex
                                 } catch (ex: Exception) {
@@ -681,9 +674,6 @@ class SceneDetailsViewModel(
     companion object {
         private const val TAG = "SceneDetailsViewModel"
         private const val MERGE_POLL_INTERVAL_MS = 4_000L
-        private val MERGE_PREVIEW_SPAN = 60.seconds
-        private const val MERGE_PREVIEW_MIN_FRAMES = 3
-        private const val MERGE_PREVIEW_MAX_FRAMES = 4
         val SERVER_KEY = object : CreationExtras.Key<StashServer> {}
         val SCENE_ID_KEY = object : CreationExtras.Key<String> {}
         val PAGE_SIZE_KEY = object : CreationExtras.Key<Int> {}
@@ -802,6 +792,7 @@ sealed class MergeState {
 
 /** Opening frames of a merge candidate; [frames] is empty when the scene has no sprites */
 data class MergePreview(
-    val frames: List<SpriteData>,
+    /** Stash's short preview video of the scene, played while its row has focus */
+    val previewUrl: String?,
     val screenshotUrl: String?,
 )
